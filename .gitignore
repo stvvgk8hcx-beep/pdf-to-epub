@@ -1,0 +1,48 @@
+# Books and anything made from them. Never commit these.
+*.pdf
+*.epub
+*.mobi
+*.azw*
+*.djvu
+books/
+inbox/
+output/
+reports/
+work/
+
+# Images (figures come out of books; this repo ships none)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.tif
+*.tiff
+
+# Logs and scratch
+*.log
+*.tmp
+blocks.json
+*_blocks.json
+
+# Optional tools you install yourself
+tools/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# My own notes, test books, hand-checked results. Never commit.
+private/
+*.traineddata
+review.html
+corrections.csv
+report.json

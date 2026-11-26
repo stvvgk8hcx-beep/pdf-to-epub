@@ -1,0 +1,7 @@
+# Exact versions this was tested with.
+PyMuPDF==2.2
+pdfminer.six==20260107
+Pillow==12.3.0
+lingua-language-detector==2.2.0
+english-words==2.0.2
+numpy==2.5.3

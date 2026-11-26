@@ -1,0 +1,428 @@
+# pdf-to-epub: convert text PDFs into accessible, reflowable EPUB 3 books.
+# Copyright (C) 2026 Calvin Pawluck
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""Profile-free conversion. Works from a text layer when the PDF has one and from OCR when it does not.
+
+Stages: read words -> settle OCR readings (vote.py) -> drop running heads -> find headings, paragraphs, verse,
+footnotes -> write the EPUB -> check that every word that came in went out -> write a review report.
+"""
+import os, re, sys, csv, json, html, uuid, base64, io, datetime, statistics, collections
+import pymupdf
+from . import core, ocr, vote
+from .core import Hyphenator, write_epub, XHEAD, esc
+
+def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.I)
+
+# ---------- sources ----------
+def text_layer_lines(page, i, stats=None):
+    """Words from the PDF's own text, keeping the file's character order.
+
+    A space is only believed when the letters either side of it are actually apart: some PDFs put a space
+    after every ligature (fi, fl, ff) with no gap at all, which would break the word in two.
+    """
+    out = []
+    for ln in core.page_lines(page):
+        words = []; cur = []; cs = ln.chars
+        def flush():
+            if cur:
+                t = "".join(core.LIG.get(ch.c, ch.c) for ch in cur)
+                it = sum(1 for ch in cur if re.search(r"Ital|Obl", ch.font)) * 2 > len(cur)
+                words.append(dict(t=t, x=min(ch.x0 for ch in cur), y=min(ch.y0 for ch in cur), w=max(ch.x1 for ch in cur) - min(ch.x0 for ch in cur),
+                                  h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, agreed=True)); cur.clear()
+        is_sup = lambda ch: ch.c.isdigit() and ch.size <= 0.72 * ln.size      # a raised note number
+        def close():
+            was = bool(cur) and is_sup(cur[-1]); flush()
+            if was and words: words[-1]["sup"] = True
+        for k, c in enumerate(cs):
+            if c.c.strip():
+                if cur and is_sup(c) != is_sup(cur[-1]):
+                    close()
+                    if is_sup(c) and words: words[-1]["glue"] = True          # the number follows this word with no space
+                cur.append(c); continue
+            prev = cur[-1] if cur else None
+            nxt = next((x for x in cs[k + 1:] if x.c.strip()), None)
+            if prev is not None and nxt is not None and nxt.x0 - prev.x1 < 0.08 * prev.size and nxt.x0 >= prev.x0:
+                if stats is not None: stats["phantom_spaces_removed"] += 1
+                continue                                   # no real gap: not a word break
+            close()
+        close()
+        if stats is not None: stats["note_numbers_found"] += sum(1 for w in words if w.get("sup"))
+        if not words: continue
+        lineno = None
+        if len(words) >= 2 and re.fullmatch(r"\d{1,4}", words[-1]["t"]) and words[-1]["x"] - (words[-2]["x"] + words[-2]["w"]) > 2.5 * words[-2]["h"]:
+            lineno = words.pop()["t"]                      # a line number set out at the right margin
+            if stats is not None: stats["line_numbers_found"] += 1
+        out.append(dict(words=words, x0=words[0]["x"], x1=words[-1]["x"] + words[-1]["w"], y=ln.y0, yb=ln.base, h=ln.size, page=i, lineno=lineno))
+    return sorted(out, key=lambda l: (round(l["yb"]), l["x0"]))
+
+def has_text_layer(doc, sample=12):
+    n = len(doc); idx = sorted(set(int(k * (n - 1) / max(1, sample - 1)) for k in range(sample)))
+    return sum(1 for i in idx if len(doc[i].get_text().strip()) > 80) * 2 > len(idx)
+
+# ---------- structure ----------
+def key_of(text): return re.sub(r"\d+|\b[ivxlc]+\b", "#", text.lower()).strip()
+
+def strip_furniture(pages):
+    """Remove running heads, page numbers and printer's signature marks. Returns the printed page label of each page where one was found."""
+    top = collections.Counter(); labels = {}
+    hs = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
+    body = statistics.median(hs) if hs else 10
+    for i, (lines, dim) in pages.items():
+        if lines: top[key_of(" ".join(w["t"] for w in lines[0]["words"]))] += 1
+    for i, (lines, dim) in pages.items():
+        if not lines: continue
+        Hh = dim[1]; bh = statistics.median(l["h"] for l in lines)
+        def num(text):
+            toks = re.findall(r"[A-Za-z0-9]+", text)
+            for tok in (toks[:1] + toks[-1:]):                  # a page number sits at one end of the line
+                if tok.isdigit() and len(tok) <= 4: return tok
+            if len(toks) == 1 and ROMAN.match(toks[0]): return toks[0].lower()
+            return None
+        lines[:] = [l for l in lines if not re.fullmatch(r"\W*this page (is )?intentionally (left )?blank\W*", " ".join(w["t"] for w in l["words"]), re.I)]
+        if not lines: continue
+        for _ in range(3):                                       # a running head and its page number can be separate pieces on one line
+            if not lines: break
+            t0 = " ".join(w["t"] for w in lines[0]["words"])
+            gap = (lines[1]["y"] - lines[0]["yb"]) if len(lines) > 1 else 9e9
+            same_row = len(lines) > 1 and abs(lines[1]["yb"] - lines[0]["yb"]) < 0.5 * bh
+            is_num = re.fullmatch(r"\W*(\d{1,4}|[ivxlc]+)\W*", t0, re.I) is not None
+            display = lines[0]["h"] > 1.3 * body                # a chapter title often repeats as the running head of its later pages
+            if lines[0]["yb"] < 0.14 * Hh and not display and (is_num or (top[key_of(t0)] >= 3 and len(lines) > 1 and (gap > 0.5 * bh or same_row))):
+                if num(t0): labels.setdefault(i, num(t0))
+                lines.pop(0)
+            else: break
+        while lines:
+            tl = " ".join(w["t"] for w in lines[-1]["words"]); low = lines[-1]["y"] > 0.8 * Hh
+            if low and re.fullmatch(r"\W*(\d{1,4}|[ivxlc]+)\W*", tl, re.I):
+                labels.setdefault(i, num(tl)); lines.pop()
+            elif low and len(tl) <= 14 and re.fullmatch(r"[\W\dA-Za-z]{1,3}[\s.,]*[A-Za-z][\s.,]*[A-Za-z0][\s.,]*[—–-]+\s*\S{1,2}", tl.strip()): lines.pop()   # signature mark such as "T.W.D.—2"
+            else: break
+    return infer_labels(labels, sorted(pages))
+
+def infer_labels(labels, order):
+    """Fill in page numbers the print leaves off (chapter openings, blank pages) from the pages either side."""
+    seq = {i: n + 1 for n, i in enumerate(order)}
+    arab = collections.Counter(seq[i] - int(v) for i, v in labels.items() if v.isdigit())
+    if arab:
+        off, votes = arab.most_common(1)[0]
+        if votes >= 3 and votes >= 0.8 * sum(arab.values()):
+            first = min(seq[i] for i, v in labels.items() if v.isdigit() and seq[i] - int(v) == off)
+            start = max(off + 1, min(first, off + 1))
+            for i in order:
+                if seq[i] >= start: labels[i] = str(seq[i] - off)
+            rom = collections.Counter(seq[i] - core_roman_val(v) for i, v in labels.items() if not v.isdigit() and seq[i] < start)
+            for i in [i for i, v in labels.items() if not v.isdigit()]: del labels[i]      # roman numerals are refilled below, or left out
+            if rom:
+                roff, rv = rom.most_common(1)[0]
+                if rv >= 0.6 * sum(rom.values()):
+                    for i in order:
+                        if roff < seq[i] < start: labels[i] = to_roman(seq[i] - roff)
+            labels["_inferred"] = "1"
+    return labels
+
+def core_roman_val(s):
+    vals = dict(i=1, v=5, x=10, l=50, c=100, d=500, m=1000); t = 0; s = s.lower()
+    for k, ch in enumerate(s):
+        v = vals.get(ch, 0); t += -v if k + 1 < len(s) and vals.get(s[k + 1], 0) > v else v
+    return t
+def to_roman(n):
+    out = ""
+    for v, r in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+        while n >= v: out += r; n -= v
+    return out
+
+class Block:
+    def __init__(s, kind, cls=""): s.kind = kind; s.cls = cls; s.runs = []; s.lines = []
+
+def line_runs(l):
+    runs = []
+    prev = None
+    for w in l["words"]:
+        if runs and not (w.get("sup") and prev is not None and prev.get("glue")): runs.append([" ", frozenset()])
+        st = {"i"} if w.get("italic") else set()
+        if w.get("sup"): st = {"sup"}
+        runs.append([w["t"], frozenset(st)]); prev = w
+    if l.get("lineno"): runs.append([l["lineno"], frozenset({"ln"})])
+    return runs
+
+def heading_case(t):
+    """Small-capital headings are stored as lower case in many PDFs. Give them ordinary capitals."""
+    if re.sub(r"[^A-Za-z]", "", t).islower():
+        small = {"a", "an", "the", "of", "and", "in", "on", "to", "for", "with", "or"}
+        ws = t.split()
+        return " ".join(w.upper() if ROMAN.match(w) and len(ws) > 1 and k == len(ws) - 1 else (w if (w in small and k) else w[:1].upper() + w[1:]) for k, w in enumerate(ws))
+    return t
+
+def build_blocks(pages, labels, H, report):
+    allh = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
+    bh = statistics.median(allh) if allh else 10
+    widths = sorted(l["x1"] - l["x0"] for lines, dim in pages.values() for l in lines if sum(len(w["t"]) for w in l["words"]) > 20)
+    full_width = widths[int(len(widths) * 0.9)] if widths else 1e9
+    chapters = []; cur_ch = None; cur = None; seq = 0
+    def new_chapter(title):
+        nonlocal cur_ch, cur
+        cur_ch = dict(title=title, blocks=[], notes=[]); chapters.append(cur_ch); cur = None
+    for i in sorted(pages):
+        lines, dim = pages[i]; seq += 1
+        lab = labels.get(i) or ("" if labels.get("_inferred") else f"[{seq}]")
+        pbrun = [lab, frozenset({"pb"})]; placed = not lab
+        if not lines:
+            if cur_ch is None: new_chapter("Front matter")
+            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); cur = None; continue
+        W, Hh = dim
+        # footnotes: small type at the foot of the page
+        k = len(lines)
+        while k > 0 and lines[k - 1]["h"] <= 0.87 * bh and lines[k - 1]["y"] > 0.55 * Hh: k -= 1
+        foot = lines[k:] if k < len(lines) and k > 0 else []
+        if foot: lines = lines[:k]
+        xs = collections.Counter(round(l["x0"] / (0.25 * bh)) for l in lines)
+        Lm = xs.most_common(1)[0][0] * 0.25 * bh
+        Lm = statistics.median([l["x0"] for l in lines if abs(l["x0"] - Lm) < 0.4 * bh] or [Lm]); R = max(l["x1"] for l in lines)
+        centre = (Lm + R) / 2
+        def heading(k, l):
+            t = " ".join(w["t"] for w in l["words"]); letters = re.sub(r"[^A-Za-z]", "", t)
+            if not letters or len(t.split()) > 12: return 0
+            big = l["h"] >= 1.18 * bh
+            centred = l["x0"] > Lm + 0.6 * bh and l["x1"] < R - 0.6 * bh and abs((l["x0"] + l["x1"]) / 2 - centre) < 1.5 * bh
+            caps = letters.isupper() and len(letters) >= 3
+            alone = (k + 1 >= len(lines) or lines[k + 1]["y"] - l["yb"] > 0.6 * bh)
+            if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(heading(j, lines[j]) for j in range(k))) else 2
+            return 0
+        ind = [l["x0"] - Lm for l in lines]; vflag = [False] * len(lines)
+        k = 0
+        while k < len(lines):
+            j = k
+            while j + 1 < len(lines) and ind[k] > 0.75 * bh and ind[j + 1] > 0.75 * bh and (abs(ind[j + 1] - ind[k]) < 0.27 * bh or (ind[k] > 1.5 * bh and ind[j + 1] > 1.5 * bh)) and not heading(j + 1, lines[j + 1]) and not heading(k, lines[k]): j += 1
+            if j > k:
+                pitch = statistics.median([lines[m + 1]["yb"] - lines[m]["yb"] for m in range(k, j)])
+                body_pitch = statistics.median([lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1)] or [pitch])
+                if ind[k] > 1.5 * bh or pitch < 0.96 * body_pitch or j - k >= 2:
+                    for m in range(k, j + 1): vflag[m] = True
+            k = j + 1
+        # verse also shows as a run of lines that stop well short of the right margin (prose only does that on a paragraph's last line)
+        short = [(l["x1"] - Lm) < 0.88 * full_width and not heading(k, l) for k, l in enumerate(lines)]
+        k = 0
+        while k < len(lines):
+            if not short[k]: k += 1; continue
+            j = k; n_short = 1
+            while j + 1 < len(lines) and not heading(j + 1, lines[j + 1]) and (short[j + 1] or (j + 2 < len(lines) and short[j + 2])):
+                j += 1; n_short += short[j]
+            while j > k and not short[j]: j -= 1
+            if n_short >= 3 and n_short >= 0.75 * (j - k + 1):
+                for m in range(k, j + 1): vflag[m] = True
+            k = j + 1
+        pitches = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
+        pitch0 = pitches[len(pitches) // 4] if pitches else bh * 1.4
+        for k, l in enumerate(lines):
+            hd = 0 if vflag[k] else heading(k, l)
+            if hd:
+                t = " ".join(w["t"] for w in l["words"])
+                if t != heading_case(t):
+                    for w, nt in zip(l["words"], heading_case(t).split()): w["t"] = nt
+                    t = heading_case(t); report["headings_recapitalised"] += 1
+                if hd == 1:
+                    if cur_ch is not None and cur_ch["blocks"] and cur_ch["blocks"][-1].kind == "h1" and cur_ch["blocks"][-1].page == i:
+                        cur_ch["blocks"][-1].runs += [[" ", frozenset()]] + line_runs(l); cur_ch["title"] += " " + t; continue
+                    new_chapter(t)
+                elif cur_ch is None: new_chapter("Front matter")
+                b = Block("h1" if hd == 1 else "h2"); b.page = i
+                if not placed: b.runs.append(list(pbrun)); placed = True
+                b.runs += line_runs(l); cur_ch["blocks"].append(b); cur = None; continue
+            if cur_ch is None: new_chapter("Front matter")
+            if vflag[k]:
+                a = k
+                while a > 0 and vflag[a - 1]: a -= 1
+                z = k
+                while z + 1 < len(lines) and vflag[z + 1]: z += 1
+                base = min(lines[m]["x0"] for m in range(a, z + 1))
+                stanza = k > a and lines[k]["yb"] - lines[k - 1]["yb"] > 1.5 * pitch0
+                if stanza or not (cur is not None and cur.kind == "verse" and (k > a or k == 0)):
+                    cur = Block("verse"); cur_ch["blocks"].append(cur)
+                report["verse_lines"] += 1
+                if not placed: cur.lines.append([list(pbrun)]); placed = True
+                ran_out = k > a and (lines[k - 1]["x1"] - Lm) > 0.8 * full_width
+                if l["x0"] > base + 0.6 * bh and ran_out and cur.lines and not (len(cur.lines[-1]) == 1 and "pb" in cur.lines[-1][0][1]): H.append(cur.lines[-1], line_runs(l))
+                else: cur.lines.append(line_runs(l))
+                continue
+            new = ind[k] > 0.75 * bh or cur is None or cur.kind != "p"
+            if not new and k > 0 and lines[k]["y"] - lines[k - 1]["yb"] > 1.1 * bh and lines[k - 1]["x1"] < R - 2 * bh: new = True     # blank line between paragraphs
+            if new:
+                cur = Block("p", "" if ind[k] > 0.75 * bh else "cont"); cur_ch["blocks"].append(cur)
+            if not placed: cur.runs.append(list(pbrun)); placed = True
+            H.append(cur.runs, line_runs(l))
+        if not placed and cur_ch is not None:
+            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b)
+        if foot:
+            fb = Block("p", "cont")
+            for l in foot: H.append(fb.runs, line_runs(l))
+            cur_ch["notes"].append((lab, fb)); report["footnote_pages"] += 1
+    return chapters, bh
+
+def ell(s):
+    s = re.sub(r"(?<=[\w’,>])[  ]?\.(?:[  ]?\.){1,2} ?(?=[\w‘<])", " . . . ", s)
+    return re.sub(r" \.(?: ?\.){2}(?=[^.])", " . . .", s)
+
+def runs_html(runs, ctx):
+    o = []
+    for t, st in runs:
+        if "pb" in st:
+            if not t.strip("[] "): continue                  # a page whose number is not known gets no marker
+            ident = "pg" + re.sub(r"\W", "", t)
+            if ident in ctx["seen"]: ident += f"-{len(ctx['seen'])}"
+            ctx["seen"].add(ident)
+            o.append(f'<span epub:type="pagebreak" role="doc-pagebreak" id="{ident}" aria-label=" Page {esc(t.strip("[]"))}. "></span>'); ctx["pages"].append((t.strip("[]"), f'{ctx["file"]}#{ident}')); continue
+        e = esc(t)
+        if "ln" in st: o.append(f' <span class="ln">{e}</span>'); continue
+        if "sup" in st: o.append(f"<sup>{e}</sup>"); continue
+        o.append(f"<i>{e}</i>" if "i" in st else e)
+    return ell(re.sub(r"</i>( ?)<i>", r"\1", "".join(o)))
+
+CSS = """@namespace epub "http://www.idpf.org/2007/ops";
+body { margin: 0 5%; line-height: 1.5; text-align: left; -webkit-hyphens: manual; hyphens: manual; }
+h1 { font-size: 1.45em; text-align: center; margin: 2em 0 1.2em; font-weight: normal; }
+h2 { font-size: 1.15em; text-align: center; margin: 1.6em 0 0.8em; font-weight: normal; }
+p { margin: 0; text-indent: 1.3em; text-align: left; }
+p.cont { text-indent: 0; }
+div.verse { margin: 0.8em 0 0.8em 1.6em; }
+p.vl { text-indent: -1.4em; margin-left: 1.4em; }
+div.verse + div.verse { margin-top: 1em; }
+sup { font-size: 0.7em; line-height: 0; }
+span.ln { float: right; font-size: 0.75em; opacity: 0.75; text-indent: 0; padding-left: 1em; }
+section.pagenotes { font-size: 0.9em; margin-top: 2em; border-top: 1px solid; }
+section.pagenotes p { text-indent: 0; margin-top: 0.4em; }
+figure { margin: 1em 0; text-align: center; } figure img { max-width: 100%; }
+div.cover { text-align: center; } div.cover img { max-width: 100%; max-height: 100vh; }
+"""
+
+def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=None, force_ocr=False, log=print):
+    os.makedirs(work, exist_ok=True)
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    doc = pymupdf.open(pdf); n = len(doc); H = Hyphenator()
+    report = collections.Counter(); pages = {}; flags = []; pngs = {}
+    use_text = has_text_layer(doc) and not force_ocr
+    fixes = collections.defaultdict(dict)
+    if corrections and os.path.exists(corrections):
+        for r in csv.DictReader(open(corrections, encoding="utf8")):
+            fixes[r["page"].strip()][r["find"]] = r["replace"]
+    log(f"{now()} {n} pages, source: {'text layer' if use_text else 'OCR'}")
+    if use_text:
+        for i in range(n):
+            pages[i] = (text_layer_lines(doc[i], i, report), (doc[i].rect.width, doc[i].rect.height))
+        voter = None
+    else:
+        if not ocr.have_tesseract(): raise SystemExit("This PDF has no text layer and Tesseract is not installed. Install Tesseract, then run again.")
+        legacy = ocr.legacy_dir()
+        if not legacy: log(f"{now()} NOTE: no legacy Tesseract model found, so only one OCR engine will read the pages. Errors the second engine would have caught will not be flagged.")
+        A = {}; B = {}; dims = {}
+        for i in range(n):
+            png = os.path.join(work, f"page-{i:04d}.png"); base = os.path.join(work, f"page-{i:04d}")
+            if not os.path.exists(png): info = ocr.render(doc, i, png)
+            from PIL import Image
+            with Image.open(png) as im: dims[i] = im.size
+            ocr.recognise(png, base, lang, legacy); pngs[i] = png
+            A[i] = ocr.read_tsv(base + ".tsv", i); B[i] = ocr.read_hocr(base + ".legacy.hocr", i) if legacy else []
+            if (i + 1) % 20 == 0: log(f"{now()} read {i + 1}/{n} pages")
+        voter = vote.Voter(H.in_en)
+        for i in range(n): voter.learn(A[i], B[i])
+        for i in range(n):
+            words = sum(len(l["words"]) for l in A[i]); conf = statistics.mean([w["c"] for l in A[i] for w in l["words"]] or [0])
+            if words < 15 or conf < 55:            # a picture, a cover, or a blank page
+                pages[i] = ([], dims[i]); report["picture_or_blank_pages"] += 1
+                if words >= 3: report["pages_too_poor_to_read"] += 1
+                continue
+            lines = voter.page(i, A[i], B[i])
+            for l in lines: ocr.mark_italics(l, pngs[i])
+            pages[i] = (lines, dims[i])
+        flags = voter.flags
+    # corrections typed by a person after reading the review report
+    for i, (lines, dim) in pages.items():
+        for l in lines:
+            for w in l["words"]:
+                for scope in (str(i + 1), "*"):
+                    if w["t"] in fixes[scope]: w["t"] = fixes[scope][w["t"]]; report["corrections_applied"] += 1
+            l["words"] = [w for w in l["words"] if w["t"] != ""]
+        pages[i] = ([l for l in lines if l["words"]], dim)
+    words_in = [w["t"] for i in sorted(pages) for l in pages[i][0] for w in l["words"]]
+    labels = strip_furniture(pages)
+    kept = [w["t"] for i in sorted(pages) for l in pages[i][0] for w in l["words"]]
+    for i in sorted(pages):
+        for l in pages[i][0]: H.feed(" ".join(w["t"] for w in l["words"]))
+    chapters, bh = build_blocks(pages, labels, H, report)
+    # ---------- write ----------
+    ctx = dict(pages=[], seen=set(), file=""); docs = []; toc = []; images = {}; cover = None
+    if not pages[0][0]:
+        pm = doc[0].get_pixmap(dpi=110); images["cover.jpg"] = pm.tobytes("jpeg"); cover = ("cover.jpg", pm.width, pm.height)
+    for c, ch in enumerate(chapters):
+        fn = f"part{c + 1:03d}.xhtml"; ctx["file"] = fn; o = []; has_h1 = False
+        for b in ch["blocks"]:
+            if b.kind == "verse":
+                o.append('<div class="verse">'); carry = ""
+                for ln in b.lines:
+                    if len(ln) == 1 and "pb" in ln[0][1]: carry = runs_html(ln, ctx); continue
+                    o.append(f'<p class="vl">{carry}{runs_html(ln, ctx)}</p>'); carry = ""
+                if carry: o.append(f'<p class="vl">{carry}</p>')
+                o.append("</div>")
+            elif b.kind in ("h1", "h2"):
+                tag = b.kind if has_h1 or b.kind == "h1" else "h2"
+                ident = f' id="h-{c + 1}"' if b.kind == "h1" and not has_h1 else ""; has_h1 = has_h1 or b.kind == "h1"
+                o.append(f"<{tag}{ident}>{runs_html(b.runs, ctx)}</{tag}>")
+            else:
+                s = runs_html(b.runs, ctx)
+                if s.strip(): o.append(f'<p{" class=" + chr(34) + b.cls + chr(34) if b.cls else ""}>{s}</p>')
+        if not has_h1: o.insert(0, f'<h1 id="h-{c + 1}" class="vh">{esc(ch["title"])}</h1>')
+        if ch["notes"]:
+            o.append(f'<section class="pagenotes" aria-label="Notes printed at the foot of the pages"><h2>Notes</h2>')
+            for lab, fb in ch["notes"]: o.append(f"<p>[page {esc(lab.strip('[]'))}] {runs_html(fb.runs, ctx)}</p>")
+            o.append("</section>")
+        body = "\n".join(o)
+        docs.append((fn, ch["title"], XHEAD.format(title=esc(ch["title"]), css="../style.css", lang="en") + f'<body>\n<section epub:type="chapter" role="doc-chapter" aria-labelledby="h-{c + 1}">\n{body}\n</section>\n</body></html>\n'))
+        toc.append((1, ch["title"][:80], fn))
+    meta_t = title or doc.metadata.get("title") or os.path.splitext(os.path.basename(pdf))[0]
+    meta = dict(title=meta_t, lang="en", authors=[(author or doc.metadata.get("author") or "Unknown", author or doc.metadata.get("author") or "Unknown", "aut")], publisher="Unknown",
+                date=datetime.date.today().isoformat(), id="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub:" + meta_t)), source="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub-src:" + meta_t)),
+                cover_alt="Front cover of the book.")
+    summary = ("Converted automatically from a PDF" + ("" if use_text else " by optical character recognition") + ". Headings, a table of contents, print page numbers and marked italics are provided. Recognition errors may remain.")
+    write_epub(out, meta, CSS + ".vh { position: absolute; left: -999em; }\n", docs, images, toc, ctx["pages"], cover, docs[0][0] if docs else "", summary)
+    # ---------- self-checks ----------
+    import zipfile
+    z = zipfile.ZipFile(out); fold = lambda s: re.sub(r"[\W_]", "", s.lower())
+    epub = "".join(fold(html.unescape(re.sub(r"<[^>]+>", "", z.read(f"OEBPS/text/{d[0]}").decode().split("<body>")[1]))) for d in docs)
+    pos = 0; lost = 0; moved = 0
+    for i in sorted(pages):
+        for l in pages[i][0]:
+            s = fold("".join(w["t"] for w in l["words"]))
+            if not s: continue
+            k = epub.find(s, pos)
+            if 0 <= k - pos <= 6000: pos = k + len(s)       # found where expected
+            elif epub.find(s) < 0: lost += 1                # not in the book at all
+            elif len(s) > 12: moved += 1                    # present, but not where the page order says
+    nwords = len(kept); pr = collections.Counter(f["prio"] for f in flags)
+    res = dict(when=now(), pdf=os.path.basename(pdf), source="text layer" if use_text else "OCR", pages=n, words=nwords, chapters=len(chapters), furniture_words_removed=len(words_in) - len(kept),
+               page_labels_found=len([k for k in labels if k != "_inferred"]), lines_lost=lost, lines_out_of_order=moved, flags_high=pr[1], flags_check=pr[2], flags_info=pr[3], flags_per_1000_words=round((pr[1] + pr[2]) * 1000 / max(1, nwords), 1),
+               second_engine=bool(voter and ocr.legacy_dir()), **report, rules=dict(voter.stats) if voter else {})
+    json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
+    if flags:
+        from . import review
+        review.write(flags, pngs, os.path.join(work, "review.html"), os.path.join(work, "corrections.csv"), res)
+    broken = sum(1 for a, b in zip(kept, kept[1:]) if a.lower().strip("‘“(") in ("fi", "fl", "ff", "ffi", "ffl") or (re.fullmatch(r"[A-Za-z]*(fi|fl|ff)", a) and not H.in_en(a) and H.in_en(a + b.strip(".,;:!?’”)"))))
+    res["broken_ligature_words"] = broken
+    json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
+    if use_text:
+        log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
+    if not (title or doc.metadata.get("title")): log(f"{now()} NOTE: the PDF has no title inside it, so the file name was used. Run again with --title and --author to set them.")
+    log(f"{now()} wrote {out}: {len(chapters)} parts, {nwords} words, lines lost {lost}, review items {pr[1] + pr[2]} ({res['flags_per_1000_words']} per 1000 words)")
+    return res
