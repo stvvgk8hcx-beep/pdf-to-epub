@@ -23,10 +23,15 @@ so this catches scrambled, dropped or altered letters without depending on how w
 Run through the command line:  python -m pdf2epub check PROFILE BOOK.pdf BOOK.epub
 """
 import sys, re, zipfile, html, unicodedata, datetime, collections
-from pdfminer.pdfpage import PDFPage
-from pdfminer.pdfinterp import PDFResourceManager, PDFPageInterpreter
-from pdfminer.converter import PDFPageAggregator
-from pdfminer.layout import LTChar, LTContainer
+try:                                                       # only the hand-made profiles need this library
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.pdfinterp import PDFResourceManager, PDFPageInterpreter
+    from pdfminer.converter import PDFPageAggregator
+    from pdfminer.layout import LTChar, LTContainer
+    HAVE_PDFMINER = True
+except ImportError:
+    HAVE_PDFMINER = False
+    LTChar = LTContainer = ()
 
 PROFILES = {
     # head/foot: running heads and folios the converters drop, as distance of the glyph's foot from the page top
@@ -51,6 +56,7 @@ def chars_of(obj):
 
 def pdf_fragments(path, prof):
     """Yield (page index, folded letters) for each run of characters on one baseline with no column-sized gap."""
+    if not HAVE_PDFMINER: raise SystemExit("The cross-check needs the extra packages: pip install -r requirements-profiles.txt")
     rm = PDFResourceManager(); dev = PDFPageAggregator(rm, laparams=None); interp = PDFPageInterpreter(rm, dev)
     with open(path, "rb") as fh:
         for idx, page in enumerate(PDFPage.get_pages(fh)):

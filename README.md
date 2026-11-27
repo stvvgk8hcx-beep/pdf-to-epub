@@ -21,28 +21,40 @@ I made it because PDFs are hard to read on a phone and with assistive tech.
 
 ## Install
 
-On Windows, this checks what you have. It changes nothing:
+It runs on Windows, Mac and Linux. The setup script checks what you have and changes nothing.
+
+Windows:
 
 ```
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
 
-Add `-Install` and it installs what is missing.
-
-Anywhere else:
+Mac or Linux:
 
 ```
-pip install -r requirements.txt
+bash setup.sh
 ```
 
-For scans, install Tesseract. For the second OCR reading, put the legacy `eng.traineddata`
-from the tesseract-ocr/tessdata repository in `tools/tessdata-legacy/`.
+Add `-Install` (Windows) or `--install` (Mac, Linux) and it installs what is missing. On a Mac it uses Homebrew for Tesseract and Java, and keeps the Python packages in a `.venv` folder here, not in the system Python.
+
+Then run it from any folder with `p2e` (Windows) or `./p2e` (Mac, Linux):
+
+```
+./p2e scan book.pdf
+./p2e auto book.pdf book.epub
+```
 
 ## Use
 
 ```
 python -m pdf2epub scan book.pdf
 python -m pdf2epub auto book.pdf book.epub --work work
+```
+
+A whole folder at once:
+
+```
+python -m pdf2epub batch my-pdfs my-epubs
 ```
 
 Open `work/review.html`. If a word is wrong, add it to `work/corrections.csv` and run again:

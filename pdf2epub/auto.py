@@ -26,15 +26,22 @@ from .core import Hyphenator, write_epub, XHEAD, esc
 
 def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+def find_java():
+    """A java that actually runs. A Mac has /usr/bin/java even when no Java is installed, and Homebrew keeps its own out of PATH."""
+    import shutil, subprocess, glob
+    cands = [shutil.which("java"), "/opt/homebrew/opt/openjdk/bin/java", "/usr/local/opt/openjdk/bin/java"]
+    if os.environ.get("ProgramFiles"): cands += glob.glob(os.path.join(os.environ["ProgramFiles"], "Eclipse Adoptium", "*", "bin", "java.exe"))
+    for j in cands:
+        if j and os.path.exists(j):
+            try:
+                if subprocess.run([j, "-version"], capture_output=True, timeout=30).returncode == 0: return j
+            except Exception: pass
+    return None
+
 def epubcheck_jar():
-    """Path of epubcheck.jar if Java and the jar are both present, else None."""
-    import shutil
+    """Path of epubcheck.jar if a working Java and the jar are both present, else None."""
     jar = os.environ.get("EPUBCHECK_JAR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "epubcheck", "epubcheck.jar")
-    java = shutil.which("java")
-    if not java and os.environ.get("ProgramFiles"):
-        import glob
-        hits = glob.glob(os.path.join(os.environ["ProgramFiles"], "Eclipse Adoptium", "*", "bin", "java.exe"))
-        if hits: os.environ["PATH"] = os.path.dirname(hits[0]) + os.pathsep + os.environ.get("PATH", ""); java = hits[0]
+    java = find_java() if os.path.exists(jar) else None
     return jar if java and os.path.exists(jar) else None
 ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.I)
 
@@ -591,7 +598,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     jar = epubcheck_jar()
     if jar:
         import subprocess, shutil
-        r = subprocess.run([shutil.which("java") or "java", "-jar", jar, out], capture_output=True, text=True)
+        r = subprocess.run([find_java() or "java", "-jar", jar, out], capture_output=True, text=True)
         line = next((l for l in (r.stdout + r.stderr).splitlines() if l.startswith("Messages:")), "no summary line")
         checks.append(("ok" if r.returncode == 0 else "fail", f"EPUBCheck: {line.replace('Messages: ', '')}"))
     else: checks.append(("warn", "EPUBCheck was not run (needs Java and tools/epubcheck/epubcheck.jar), so the file is not validated"))

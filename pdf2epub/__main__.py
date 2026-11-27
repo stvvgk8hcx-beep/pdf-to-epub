@@ -21,6 +21,7 @@
     python -m pdf2epub profiles
     python -m pdf2epub scan    BOOK.pdf                      difficulty score out of 100, with reasons
     python -m pdf2epub auto    BOOK.pdf BOOK.epub [--work DIR] [--title T] [--author A] [--corrections FILE] [--force-ocr]
+    python -m pdf2epub batch   FOLDER OUT_FOLDER [--jobs N] [--fast]    every PDF in a folder, several at a time
     python -m pdf2epub bench   AUTO.epub TRUSTED.epub        how close is an automatic result to a hand-checked one
 """
 import sys, os, argparse, subprocess, shutil, json, datetime, collections
@@ -122,6 +123,8 @@ def main():
     sp.add_argument("pdf"); sp.add_argument("epub"); sp.add_argument("--work", default="work"); sp.add_argument("--title"); sp.add_argument("--author")
     sp.add_argument("--corrections", help="CSV of fixes typed after reading review.html (page, find, replace)"); sp.add_argument("--force-ocr", action="store_true")
     sp.add_argument("--fast", action="store_true", help="skip the second reading of sample pages (saves about half a minute)")
+    sp = sub.add_parser("batch", help="convert every PDF in a folder, several at a time")
+    sp.add_argument("folder"); sp.add_argument("out_folder"); sp.add_argument("--jobs", type=int, help="how many books at once (default: half the processor's threads)"); sp.add_argument("--fast", action="store_true")
     sp = sub.add_parser("bench", help="compare an automatic EPUB with a trusted one"); sp.add_argument("auto_epub"); sp.add_argument("trusted_epub")
     a = ap.parse_args()
     if a.version or a.cmd is None:
@@ -131,6 +134,11 @@ def main():
     if a.cmd == "profiles":
         for k, v in sorted(PROFILES.items()): print(f"{k:10} {v['about']}")
         return 0
+    if a.cmd == "batch":
+        if not os.path.isdir(a.folder): print(f"{now()} no such folder: {a.folder}"); return 2
+        from . import batch
+        rows = batch.run(a.folder, a.out_folder, jobs=a.jobs, fast=a.fast)
+        return 1 if any(r["result"] in ("FAIL", "NOT CONVERTED") for r in rows) else 0
     if a.cmd == "bench":
         from . import bench
         bench.compare(a.auto_epub, a.trusted_epub); return 0

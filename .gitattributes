@@ -1,2 +1,5 @@
 # Keep line endings the same on every machine.
 * text=auto eol=lf
+*.sh text eol=lf
+p2e text eol=lf
+*.cmd text eol=crlf

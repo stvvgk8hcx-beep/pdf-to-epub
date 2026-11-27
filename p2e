@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Calvin Pawluck
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Runs pdf-to-epub from any folder, using the private environment that setup.sh made.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY="$HERE/.venv/bin/python"
+[ -x "$PY" ] || { echo "The environment is not set up yet. Run:  bash \"$HERE/setup.sh\" --install"; exit 2; }
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m pdf2epub "$@"

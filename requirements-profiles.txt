@@ -1,0 +1,4 @@
+# Only for the two hand-made profiles (the convert and check commands). Large download.
+-r requirements.txt
+pdfminer.six==20260107
+lingua-language-detector==2.2.0

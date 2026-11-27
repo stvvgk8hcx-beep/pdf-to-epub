@@ -77,7 +77,7 @@ if ($py) {
 } else { Say "MISSING  Python 3"; $missing.Add("Python 3 (winget id Python.Python.3.13)") }
 
 # 2. Python packages
-$mods = "import pymupdf, pdfminer, PIL, lingua, english_words, numpy"
+$mods = "import pymupdf, PIL, english_words, numpy"
 if ($py) {
     Run-Python $py @("-c", $mods) 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0 -and $Install) {

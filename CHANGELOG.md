@@ -18,6 +18,11 @@ New
 - `--fast` skips the second reading.
 - Title and author are read from the title page when the PDF has no title inside it and the file name means nothing. Right on six of six test books for the title. The author is only given when the title page shows one clearly.
 - One or two stray raised numbers no longer raise a notes warning.
+- Mac and Linux setup: `setup.sh`, same idea as the Windows one. Python packages go in a `.venv` folder, not the system Python.
+- `p2e` launcher (and `p2e.cmd` on Windows) runs the tool from any folder.
+- Smaller install. Only four packages are needed now. The two large ones used by the hand-made profiles moved to `requirements-profiles.txt`.
+- Java is tested before it is trusted. A Mac has a `java` command even when no Java is installed.
+- `batch`: converts every PDF in a folder, several at a time, and writes one summary (`batch-report.csv`). A book that cannot be converted is a row in the summary, not a crash.
 
 The made-up test books found three real faults on their first run: columns read across, contents entries glued to their page numbers, and a prose line taken for verse. All three were also wrong in real books.
 
