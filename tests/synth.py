@@ -144,6 +144,23 @@ class Book:
                 if j == 0: s.text(LEFT + 14, s.y, f"{k + 1}.", BODY)
                 s.justified(ws, LEFT + 28, RIGHT, s.y, last=True); s.y += LEAD
         s.truth.setdefault("lists", []).append(("ol", n)); s.y += 6
+    def nested(s, tag="q"):
+        """A numbered list of three items; the first holds a bulleted list, the second a lettered one. Returns nothing; the truth records the shape."""
+        def item(x, mark, text):
+            lines = s.wrap(text, RIGHT - x - 14)
+            for j, ws in enumerate(lines):
+                s.need()
+                if j == 0: s.text(x, s.y, mark, BODY)
+                s.justified(ws, x + 14, RIGHT, s.y, last=True); s.y += LEAD
+        shape = []
+        for k in range(3):
+            m = f"{tag}{k + 1}"; s.truth["markers"].append(m); item(LEFT + 14, f"{k + 1}.", m + " " + (s.paragraph(2) if k == 0 else s.sentence(6))); kids = []
+            if k < 2:
+                for c in range(3 if k == 0 else 2):
+                    cm = f"{tag}{k + 1}{'xyz'[c]}"; s.truth["markers"].append(cm); kids.append(cm)
+                    item(LEFT + 28, "\x95" if k == 0 else f"({'abc'[c]})", cm + " " + (s.paragraph(2) if c == 1 else s.sentence(5)))
+            shape.append((m, "ul" if k == 0 else "ol", kids))
+        s.truth["nested"] = shape; s.y += 6
     def table(s, rows=5, cols=3, ruled=True, bold_head=True, caption=None, tag="t", empty=None, subhead_after=None, blank_first=(), flow=False):
         """A table: a header row of words, then rows with a word in the first column and numbers in the others."""
         s.need(4 if flow else rows + 4); xs = [LEFT + 10 + k * (RIGHT - LEFT - 20) / cols for k in range(cols)]; right = RIGHT - 10
@@ -267,6 +284,10 @@ def tables_book(path):
     for p in range(8): b.para(marker=f"g{p + 5:02d}")
     b.table(rows=46, cols=3, ruled=False, bold_head=True, tag="v", flow=True)
     for p in range(2): b.para(marker=f"g{p + 13:02d}")
+    b.title("Lists in Lists")
+    for p in range(2): b.para(marker=f"h{p + 1:02d}")
+    b.nested()
+    for p in range(2): b.para(marker=f"h{p + 3:02d}")
     return b.save(path)
 
 def broken_font_book(path):

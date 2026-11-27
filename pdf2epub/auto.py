@@ -272,33 +272,48 @@ def find_lists(lines, bh, is_head, carry=None):
 
     An item is its marker line plus the lines under it that start where its text starts (a hanging indent).
     Bullets need two items in a row, numbers three counting up from 1, so one stray number does not make a list.
+    A list set further in, under an item, is a list inside that item; there two items are enough.
     carry is the list left open at the end of the page before: (kind, last value or bullet).
-    Returns role per line: None, ("s", list number, kind, continues the carried list) or ("c", list number).
+    Returns role per line: None, ("s", list number, kind, continues the carried list, depth) or ("c", list number, depth).
     """
-    role = [None] * len(lines); marks = [list_marker(l) for l in lines]; k = 0; ln = 0
-    while k < len(lines):
-        m = marks[k]
-        if not m or is_head(k): k += 1; continue
-        kind, val, tx = m; mx = lines[k]["x0"]
+    role = [None] * len(lines); marks = [list_marker(l) for l in lines]; count = [0]
+    near = lambda a, b_, pitch: 0 < lines[b_]["yb"] - lines[a]["yb"] <= pitch * max(lines[a]["h"], bh)
+    def chain(k, depth, carry):
+        """A list starting at line k: fills role and returns the index after its last line, or None when it is not a list."""
+        kind, val, tx = marks[k]; mx = lines[k]["x0"]
         cont = bool(carry) and k == 0 and carry[0] == kind and (carry[1] == val if kind == "ul" else carry[1] + 1 == val)
-        if kind != "ul" and val != 1 and not cont: k += 1; continue
+        if kind != "ul" and val != 1 and not cont: return None
         items = []; j = k
         while True:
             e = j
-            while e + 1 < len(lines) and not is_head(e + 1) and abs(lines[e + 1]["x0"] - tx) <= 0.6 * bh and 0 < lines[e + 1]["yb"] - lines[e]["yb"] <= 1.7 * max(lines[e]["h"], bh) \
-                  and not (marks[e + 1] and marks[e + 1][0] == kind and abs(lines[e + 1]["x0"] - mx) <= 0.6 * bh): e += 1
+            while e + 1 < len(lines) and not is_head(e + 1) and near(e, e + 1, 1.7):
+                nx = e + 1
+                if marks[nx] and marks[nx][0] == kind and abs(lines[nx]["x0"] - mx) <= 0.6 * bh: break      # the next item of this list
+                if marks[nx] and lines[nx]["x0"] >= mx + 0.8 * bh and depth < 3:                       # a list inside this item
+                    keep = list(role); end = chain(nx, depth + 1, None)
+                    if end is not None: e = end - 1; continue
+                    role[:] = keep
+                if abs(lines[nx]["x0"] - tx) <= 0.6 * bh: e += 1; continue
+                break
             items.append((j, e)); nx = e + 1
-            if nx < len(lines) and marks[nx] and marks[nx][0] == kind and abs(lines[nx]["x0"] - mx) <= 0.6 * bh and 0 < lines[nx]["yb"] - lines[e]["yb"] <= 2.6 * max(lines[e]["h"], bh) \
+            if nx < len(lines) and marks[nx] and marks[nx][0] == kind and abs(lines[nx]["x0"] - mx) <= 0.6 * bh and near(e, nx, 2.6) \
                and (marks[nx][1] == val if kind == "ul" else marks[nx][1] == val + 1):
                 val = marks[nx][1]; tx = marks[nx][2]; j = nx; continue
             break
-        if len(items) >= (1 if cont else 2 if kind == "ul" else 3):
-            ln += 1
-            for a, z in items:
-                role[a] = ("s", ln, kind, cont)
-                for q in range(a + 1, z + 1): role[q] = ("c", ln)
-            k = items[-1][1] + 1
-        else: k += 1
+        if len(items) < (1 if cont else 2 if (kind == "ul" or depth) else 3): return None
+        count[0] += 1
+        for a, z in items:
+            role[a] = ("s", count[0], kind, cont, depth)
+            for q in range(a + 1, z + 1):
+                if role[q] is None: role[q] = ("c", count[0], depth)
+        return items[-1][1] + 1
+    k = 0
+    while k < len(lines):
+        if marks[k] and not is_head(k):
+            keep = list(role); end = chain(k, 0, carry)
+            if end is not None: k = end; continue
+            role[:] = keep
+        k += 1
     return role
 
 def contents_pages(pages, bh):
@@ -426,19 +441,29 @@ def build_blocks(pages, labels, H, report, extras=None, front=None):
         goes_on = cur is not None and cur.kind == "p" and not role[0] and not vflag[0] and not heading(0, lines[0]) and not in_contents and not entries \
                   and not (ind[0] < -0.5 * bh if hang else ind[0] > 0.75 * bh)
         fresh0 = not goes_on and heading(0, lines[0]) != 1      # a chapter title comes first: its picture belongs under it, not at the end of the chapter before
+        nest = [cur] if (cur is not None and cur.kind == "list") else []
         for k, l in enumerate(lines):
             emit(l["y"], k > 0, fresh=(k == 0 and fresh0))
             if role[k]:
                 if cur_ch is None: new_chapter("Front matter")
+                depth = role[k][4] if role[k][0] == "s" else role[k][2]
                 if role[k][0] == "s":
                     lk = role[k][2]; mk = list_marker(l)
-                    if not (cur is not None and cur.kind == "list" and (cur.ln == (i, role[k][1]) or (role[k][3] and cur.ln[0] != i))):
-                        cur = Block("list"); cur.ordered = lk != "ul"; cur.items = []; cur_ch["blocks"].append(cur); report["lists"] += 1
-                    cur.ln = (i, role[k][1]); cur.items.append([]); report["list_items"] += 1; carry = (lk, mk[1])
+                    if depth == 0:
+                        if not (cur is not None and cur.kind == "list" and (cur.ln == (i, role[k][1]) or (role[k][3] and cur.ln[0] != i))):
+                            cur = Block("list"); cur.ordered = lk != "ul"; cur.items = []; cur.subs = {}; cur_ch["blocks"].append(cur); report["lists"] += 1
+                        cur.ln = (i, role[k][1]); cur.items.append([]); carry = (lk, mk[1]); nest = [cur]
+                    else:                                         # a list inside the item above it
+                        parent = nest[depth - 1]; inner = parent.subs.setdefault(len(parent.items) - 1, [])
+                        if not inner or inner[-1].ln != (i, role[k][1]):
+                            child = Block("list"); child.ordered = lk != "ul"; child.items = []; child.subs = {}; child.ln = (i, role[k][1]); inner.append(child); report["lists_inside_lists"] += 1
+                        nest[depth:] = [inner[-1]]; inner[-1].items.append([])
+                    report["list_items"] += 1
                     if lk == "ul":                                # the bullet itself is not text: the reading system draws one
                         l = dict(l, words=([dict(l["words"][0], t=l["words"][0]["t"][1:])] if len(l["words"][0]["t"]) > 1 else []) + l["words"][1:])
-                if not placed: cur.items[-1].append(list(pbrun)); placed = True
-                H.append(cur.items[-1], line_runs(l)); continue
+                tgt = nest[min(depth, len(nest) - 1)]
+                if not placed: tgt.items[-1].append(list(pbrun)); placed = True
+                H.append(tgt.items[-1], line_runs(l)); continue
             hd = 0 if vflag[k] else heading(k, l)
             if hd:
                 t = " ".join(w["t"] for w in l["words"])
@@ -782,9 +807,14 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 if carry: o.append(f'<p class="vl">{carry}</p>')
                 o.append("</div>")
             elif b.kind == "list":
-                o.append('<ol class="printed" role="list">' if b.ordered else "<ul>")
-                for it in b.items: o.append(f"<li>{runs_html(it, ctx)}</li>")
-                o.append("</ol>" if b.ordered else "</ul>")
+                def list_html(lb):
+                    o.append('<ol class="printed" role="list">' if lb.ordered else "<ul>")
+                    for n_, it in enumerate(lb.items):
+                        o.append(f"<li>{runs_html(it, ctx)}")
+                        for inner in getattr(lb, "subs", {}).get(n_, []): list_html(inner)
+                        o.append("</li>")
+                    o.append("</ol>" if lb.ordered else "</ul>")
+                list_html(b)
             elif b.kind == "table":
                 o.append("<table>")
                 if b.caption: o.append(f"<caption>{runs_html(b.caption, ctx)}</caption>")

@@ -155,6 +155,20 @@ def test_long_tables_come_out_whole():
     assert r["res"]["tables_joined_over_a_page_break"] >= 1 and r["res"]["lines_lost"] == 0
     assert re.findall(r"\bg\d{2}\b", r["text"]) == [f"g{k:02d}" for k in range(1, 15)]
 
+def test_a_list_inside_a_list_item_is_inside_it():
+    r = convert("tables"); b = " ".join(r["bodies"].values()); want = r["truth"]["nested"]
+    outer = re.search(r'<ol class="printed" role="list">\s*<li>1\. q1 .*?</ol>\s*(?=<p)', b, re.S)
+    assert outer, "the numbered list was not found"
+    t = outer.group(0)
+    first = t.split("<li>2. q2")[0]; second = t.split("<li>2. q2")[1].split("<li>3. q3")[0]; third = t.split("<li>3. q3")[1]
+    assert "<ul>" in first and [strip(x)[:3] for x in re.findall(r"<li>(.*?)</li>", first.split("<ul>")[1], re.S)] == want[0][2], first[:300]
+    assert "•" not in first
+    inner = re.search(r'<ol class="printed" role="list">(.*?)</ol>', second, re.S)
+    assert inner and [strip(x)[:7] for x in re.findall(r"<li>(.*?)</li>", inner.group(1), re.S)] == ["(a) q2x", "(b) q2y"], second[:300]
+    assert "<ul>" not in third and "<ol" not in third
+    assert re.findall(r"\bq\d[xyz]?\b", r["text"]) == [m for m in r["truth"]["markers"] if m.startswith("q")]
+    assert r["res"]["lists_inside_lists"] == 2 and r["res"]["lines_lost"] == 0
+
 def test_features_columns_that_may_be_a_table_are_kept_as_text_and_reported():
     r = convert("features"); c = check_of(r, "tables: text set out in columns")
     assert c and c[0][0] == "warn" and str(r["truth"]["unsure_pages"][0]) in c[0][1], c

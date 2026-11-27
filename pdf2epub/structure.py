@@ -28,7 +28,11 @@ def each_run_list(ch):
         if b.kind == "verse":
             for ln in b.lines: yield b, ln
         elif b.kind == "list":
-            for it in b.items: yield b, it
+            stack = [b]
+            while stack:                                       # lists inside lists too
+                lb = stack.pop()
+                for it in lb.items: yield b, it
+                for inner in getattr(lb, "subs", {}).values(): stack += inner
         elif b.kind == "table":
             if b.caption: yield b, b.caption
             for row in b.rows:
