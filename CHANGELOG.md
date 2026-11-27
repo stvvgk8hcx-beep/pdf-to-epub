@@ -2,6 +2,14 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.1 (2026-11-27)
+
+- Small capitals are now ordinary lower-case letters in the text, shown as small capitals by the stylesheet (`font-variant: small-caps`). In 0.6.0 they were capital letters in a smaller size, which a screen reader may spell out letter by letter.
+- A line all in small capitals still counts as a line in capitals when headings and table header rows are looked for.
+- 59 tests: 24 basic, 35 on made-up books.
+
+Measured before and after on all five books: nothing moved. Special fonts 98.09%, verse with endnotes 98.16%, scan 99.59%. Same parts, same contents matches, same warnings. EPUBCheck 0 messages on all five.
+
 ## 0.6.0 (2026-11-27)
 
 The five things 0.5.0 left open.

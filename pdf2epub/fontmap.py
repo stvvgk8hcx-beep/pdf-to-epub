@@ -31,10 +31,12 @@ EXPERT_NAME = re.compile(r"Exp(ert)?(?![a-z])|(?<=[a-z\-])SC(?=$|[-,+])|OsF|Smal
 def _table():
     t = {}
     for k in range(10): t[0xF730 + k] = (str(k), "")                       # zerooldstyle .. nineoldstyle
-    for k in range(26): t[0xF761 + k] = (chr(65 + k), "sc")                # Asmall .. Zsmall
+    # Small capitals are kept as ordinary lower-case letters and marked "sc"; the EPUB shows them with CSS small caps.
+    # Capital letters in the text would make a screen reader spell some of these words out letter by letter.
+    for k in range(26): t[0xF761 + k] = (chr(97 + k), "sc")                # Asmall .. Zsmall
     for o in list(range(0xF7E0, 0xF7F7)) + list(range(0xF7F8, 0xF800)):    # Agravesmall .. Ydieresissmall (the Latin-1 letters, as small capitals)
-        t[o] = (chr(o - 0xF700).upper(), "sc")
-    t.update({0xF6F9: ("Ł", "sc"), 0xF6FA: ("Œ", "sc"), 0xF6FD: ("Š", "sc"), 0xF6FF: ("Ž", "sc"),      # Lslashsmall OEsmall Scaronsmall Zcaronsmall
+        t[o] = (chr(o - 0xF700), "sc")
+    t.update({0xF6F9: ("ł", "sc"), 0xF6FA: ("œ", "sc"), 0xF6FD: ("š", "sc"), 0xF6FF: ("ž", "sc"),      # Lslashsmall OEsmall Scaronsmall Zcaronsmall
               0xF721: ("!", ""), 0xF724: ("$", ""), 0xF726: ("&", ""), 0xF73F: ("?", ""), 0xF7A1: ("¡", ""), 0xF7A2: ("¢", ""), 0xF7BF: ("¿", ""),
               0xF6DC: ("1", ""), 0xF6DE: ("–", ""), 0xF6D9: ("©", ""), 0xF6DA: ("®", ""), 0xF6DB: ("™", ""), 0xF8E8: ("®", ""), 0xF8E9: ("©", ""), 0xF8EA: ("™", ""),
               0xF6BE: ("ȷ", ""), 0xF6BF: ("LL", ""), 0xF6C0: ("ll", ""),
@@ -46,6 +48,6 @@ ADOBE = _table()
 def is_expert(font): return bool(EXPERT_NAME.search(font or ""))
 
 def fix(c, font):
-    """(real text, kind) for a private-use character of an expert font, else None. kind is "", "sc" (small capital) or "sup" (raised)."""
+    """(real text, kind) for a private-use character of an expert font, else None. kind is "", "sc" (small capital, given as a lower-case letter) or "sup" (raised)."""
     if len(c) != 1 or not (0xF6BE <= ord(c) <= 0xF8FF) or not is_expert(font): return None
     return ADOBE.get(ord(c))

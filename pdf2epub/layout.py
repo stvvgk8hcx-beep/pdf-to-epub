@@ -260,7 +260,8 @@ def find_tables(page, lines, bh, skip=False):
         letters = lambda row: re.sub(r"[^A-Za-z]", "", "".join(flat(c) for c in row))
         head_style = (all(w.get("bold") for c in rows[0] for w in c) and not all(w.get("bold") for c in rows[1] for w in c)) or \
                      (all(w.get("italic") for c in rows[0] for w in c) and not any(w.get("italic") for c in rows[1] for w in c)) or \
-                     (len(letters(rows[0])) >= 4 and letters(rows[0]).isupper() and not letters(rows[1]).isupper())
+                     (len(letters(rows[0])) >= 4 and letters(rows[0]).isupper() and not letters(rows[1]).isupper()) or \
+                     (len(letters(rows[0])) >= 4 and all(w.get("sc") for c in rows[0] for w in c) and not all(w.get("sc") for c in rows[1] for w in c))
         y_top = min(lines[u]["y"] for u in used[0]); y_bot = max(bottom(lines[u]) for u in used[-1]); x_l, x_r = b[0][0], b[-1][1]
         if ruled is None: ruled = rules(page)
         span = lambda ru: min(ru[2], x_r) - max(ru[1], x_l) > 0.6 * (x_r - x_l)

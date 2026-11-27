@@ -158,11 +158,19 @@ def test_front_matter_pages_are_recognised():
 def test_expert_font_characters_get_their_published_letters():
     from pdf2epub import fontmap
     assert fontmap.fix("", "GardenExp-Regular") == ("0", "") and fontmap.fix("", "GardenExp-Regular") == ("9", "")
-    assert fontmap.fix("", "RiverExpMT") == ("A", "sc") and fontmap.fix("", "River-SC") == ("Z", "sc")
-    assert fontmap.fix("", "GardenExpert") == ("É", "sc") and fontmap.fix("", "GardenExp") == ("Š", "sc")
+    assert fontmap.fix("", "RiverExpMT") == ("a", "sc") and fontmap.fix("", "River-SC") == ("z", "sc")       # small capitals come back as lower-case letters
+    assert fontmap.fix("", "GardenExpert") == ("é", "sc") and fontmap.fix("", "GardenExp") == ("š", "sc")
+    assert all(v[0] == v[0].lower() for v in fontmap.ADOBE.values() if v[1] == "sc")
     assert fontmap.fix("", "Garden-Regular") is None        # not an expert font: the character could mean anything
     assert fontmap.fix("", "GardenExp-Regular") is None     # not in the published table
     assert not fontmap.is_expert("ExpandedHouse") and not fontmap.is_expert("ModernScript") and fontmap.is_expert("House-OsF")
+
+def test_small_capitals_are_lower_case_text_shown_by_the_stylesheet():
+    from pdf2epub.auto import line_runs, runs_html, CSS
+    ws = [dict(t="the", x=0, y=0, w=15, h=10), dict(t="garden", x=20, y=0, w=30, h=10, sc=True), dict(t="river", x=55, y=0, w=25, h=10, sc=True), dict(t="is", x=85, y=0, w=10, h=10)]
+    out = runs_html(line_runs(dict(words=ws)), dict(pages=[], seen=set(), file=""))
+    assert out == 'the <span class="sc">garden river</span> is', out          # the letters are lower case: a screen reader says them as words
+    assert "span.sc { font-variant: small-caps;" in CSS and "font-size: 0.82em" not in CSS
 
 def test_a_list_under_an_item_is_marked_one_level_down():
     from pdf2epub.auto import find_lists

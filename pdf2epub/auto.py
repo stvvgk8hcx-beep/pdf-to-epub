@@ -393,7 +393,8 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             if not letters or len(t.split()) > 12 or kind in ("copyright-page", "dedication"): return 0
             big = l["h"] >= 1.18 * bh
             centred = l["x0"] > Lm + 0.6 * bh and l["x1"] < R - 0.6 * bh and abs((l["x0"] + l["x1"]) / 2 - centre) < 1.5 * bh
-            caps = letters.isupper() and len(letters) >= 3
+            small_caps = all(w.get("sc") for w in l["words"] if re.search(r"[A-Za-z]", w["t"]))      # a line all in small capitals counts as a line in capitals
+            caps = (letters.isupper() or small_caps) and len(letters) >= 3
             alone = (k + 1 >= len(lines) or lines[k + 1]["y"] - l["yb"] > 0.6 * bh)
             if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(heading(j, lines[j]) for j in range(k))) else 2
             return 0
@@ -558,7 +559,7 @@ span.ln { float: right; font-size: 0.75em; opacity: 0.75; text-indent: 0; paddin
 section.pagenotes { font-size: 0.9em; margin-top: 2em; border-top: 1px solid; }
 section.pagenotes p { text-indent: 0; margin-top: 0.4em; }
 figure { margin: 1em 0; text-align: center; } figure img { max-width: 100%; }
-span.sc { font-size: 0.82em; letter-spacing: 0.04em; }
+span.sc { font-variant: small-caps; letter-spacing: 0.04em; }
 figcaption { font-size: 0.9em; margin-top: 0.4em; text-align: left; }
 ul, ol { margin: 0.6em 0; padding-left: 1.6em; } li { margin: 0.2em 0; }
 ol.printed { list-style: none; padding-left: 0; } ol.printed li { text-indent: -1.6em; margin-left: 1.6em; }
