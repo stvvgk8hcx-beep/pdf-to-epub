@@ -41,3 +41,37 @@ def write(flags, pngs, out_html, out_csv, res):
     open(out_html, "w", encoding="utf8").write(page)
     if not os.path.exists(out_csv):
         with open(out_csv, "w", encoding="utf8", newline="") as fh: csv.writer(fh).writerow(["page", "find", "replace"])
+
+def write_pages(doc, res, differ, out_html, limit=200):
+    """Review report for a PDF with a text layer: the tool's checks, then every page it wants looked at, with a small picture
+    of the page, the reasons, and the words on which the PDF's text and a fresh reading of the picture disagree."""
+    import pymupdf
+    todo = sorted(res.get("pages_to_check", []), key=lambda r: (-len(r["reasons"]), r["pdf_page"]))[:limit]; rows = []
+    for r in sorted(todo, key=lambda r: r["pdf_page"]):
+        i = r["pdf_page"] - 1
+        try:
+            pm = doc[i].get_pixmap(dpi=56, colorspace=pymupdf.csGRAY); src = base64.b64encode(pm.tobytes("jpeg", jpg_quality=60)).decode()
+            img = f'<img alt="picture of PDF page {i + 1}" src="data:image/jpeg;base64,{src}"/>'
+        except Exception: img = "(no picture could be made)"
+        words = ""
+        if i in differ:
+            a, b = differ[i]
+            words = f"<p>Only in the PDF's text: {html.escape(', '.join(a)) or '—'}</p><p>Only in the reading of the picture: {html.escape(', '.join(b)) or '—'}</p>"
+        rows.append(f'<tr><td>{i + 1}</td><td>{html.escape(str(r.get("printed_page") or ""))}</td><td><ul>{"".join("<li>" + html.escape(x) + "</li>" for x in r["reasons"])}</ul>{words}</td><td>{img}</td></tr>')
+    name = dict(ok="OK", warn="WARN", fail="FAIL")
+    checks = "".join(f'<li class="{lvl}"><b>{name[lvl]}</b> {html.escape(text)}</li>' for lvl, text in res.get("checks", []))
+    more = f" The {limit} with the most reasons are shown; all are in pages-to-check.csv." if len(res.get("pages_to_check", [])) > limit else ""
+    page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>Review report</title>
+<style>body{{font-family:sans-serif;margin:1em;max-width:70em}}table{{border-collapse:collapse}}td,th{{border:1px solid #999;padding:4px 8px;vertical-align:top}}img{{width:260px;border:1px solid #ccc}}
+li.warn b{{color:#8a5a00}}li.fail b{{color:#a00000}}li.ok b{{color:#1a6b1a}}</style></head><body>
+<h1>Review report</h1>
+<p>Made {res['when']} from {html.escape(res['pdf'])}. {res['pages']} pages, {res['words']} words. {res.get('failed_checks', 0)} checks failed, {res.get('warned_checks', 0)} gave warnings.</p>
+<h2>What the tool checked</h2>
+<ul>{checks}</ul>
+<h2>Pages to look at: {len(res.get('pages_to_check', []))}</h2>
+<p>Compare each page below with the same page of the EPUB. The picture is small on purpose: open the PDF at that page to read it.{more}</p>
+<table><tr><th>PDF page</th><th>Printed page</th><th>Why</th><th>The page</th></tr>
+{chr(10).join(rows)}
+</table></body></html>"""
+    open(out_html, "w", encoding="utf8").write(page)
+

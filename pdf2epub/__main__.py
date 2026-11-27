@@ -160,7 +160,8 @@ def main():
         print(f"{now()} self-check: every line that was read is in the EPUB: {'NO, ' + str(res['lines_lost']) + ' missing' if res['lines_lost'] else 'yes'}")
         if res.get("flags_high", 0) + res.get("flags_check", 0): print(f"{now()} {res['flags_high'] + res['flags_check']} words need a person: open {os.path.join(a.work, 'review.html')}")
         if res["source"] == "text layer":
-            advice = "The checks above are the tool's own opinion. Open the EPUB and compare a few pages of each kind with the PDF before relying on it."
+            n_look = len(res.get("pages_to_check", []))
+            advice = (f"{n_look} pages need a look: open {os.path.join(a.work, 'review.html')}. " if n_look else "") + "The checks above are the tool's own opinion. Open the EPUB and compare a few pages of each kind with the PDF before relying on it."
             if res.get("broken_ligature_words", 0) > 20: advice = f"{res['broken_ligature_words']} words look broken. " + advice
         else: advice = sc["advice"]
         verdict = "FAIL" if bad else ("DONE, WITH WARNINGS" if res.get("warned_checks", 0) else "DONE, ALL CHECKS PASSED")

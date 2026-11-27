@@ -541,7 +541,7 @@ th, td { border-top: 1px solid; border-bottom: 1px solid; padding: 0.2em 0.6em 0
 div.cover { text-align: center; } div.cover img { max-width: 100%; max-height: 100vh; }
 """
 
-def second_reading(doc, raw_words, work, sample=8, log=print, detail=None):
+def second_reading(doc, raw_words, work, sample=8, log=print, detail=None, differ=None):
     """Read pages a second way (OCR of the page picture) and compare with the PDF's own text.
 
     A text layer can be wrong while looking fine: missing spaces, wrong letters from a broken font. The picture of
@@ -577,6 +577,8 @@ def second_reading(doc, raw_words, work, sample=8, log=print, detail=None):
         # hyphenated line ends and ligatures differ between the two readings, so compare letters as well as whole words
         match = sum((seen & ours).values()) / max(1, max(sum(seen.values()), sum(ours.values())))
         rates.append((match, i))
+        if differ is not None and match < 0.85:               # for the review report: the words each reading has that the other lacks
+            differ[i] = ([w for w, _ in (ours - seen).most_common(25)], [w for w, _ in (seen - ours).most_common(25)])
     if not rates: return None
     if detail is not None: detail.update({i: round(r, 3) for r, i in rates})
     mean = sum(r for r, i in rates) / len(rates); low = sorted((r, i) for r, i in rates if r < 0.85)
@@ -593,7 +595,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if doc.needs_pass: raise SystemExit("This PDF is locked with a password. This tool does not remove protection. Open it with its password in a PDF reader and save an unlocked copy you are entitled to make, or use a file that is not locked.")
     n = len(doc); H = Hyphenator()
     if n == 0: raise SystemExit("This PDF has no pages.")
-    report = collections.Counter(); pages = {}; flags = []; pngs = {}; reread = {}
+    report = collections.Counter(); pages = {}; flags = []; pngs = {}; reread = {}; differ = {}
     use_text = has_text_layer(doc) and not force_ocr
     fixes = collections.defaultdict(dict)
     if corrections and os.path.exists(corrections):
@@ -753,7 +755,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     chapters, bh = build_blocks(pages, labels, H, report, extras, front)
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
-        c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread)
+        c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
         if c2: checks.append(c2)
     if report["pages_that_could_not_be_read"]: checks.append(("warn", f"pages: {report['pages_that_could_not_be_read']} pages could not be read and are missing from the EPUB"))
     unmapped = report.pop("_unmapped_pages", {}); bad_pages = sorted(unmapped); mapped_pages = report.pop("_mapped_pages", set())
@@ -887,8 +889,12 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     for lvl, text in checks: log(f"{now()} {dict(ok='CHECK OK  ', warn='CHECK WARN', fail='CHECK FAIL')[lvl]} {text}")
     if res["pages_to_check"]:
         worst = sorted(res["pages_to_check"], key=lambda r: -len(r["reasons"]))[:8]
-        log(f"{now()} pages to look at first ({len(res['pages_to_check'])} in all, listed with reasons in {os.path.join(work, 'report.json')} and pages-to-check.csv): " + "; ".join(f"{r['pdf_page']} ({', '.join(r['reasons'])})" for r in sorted(worst, key=lambda r: r["pdf_page"])))
+        log(f"{now()} pages to look at first ({len(res['pages_to_check'])} in all, each with its picture and reasons in {os.path.join(work, 'review.html')}, and listed in pages-to-check.csv): " + "; ".join(f"{r['pdf_page']} ({', '.join(r['reasons'])})" for r in sorted(worst, key=lambda r: r["pdf_page"])))
         with open(os.path.join(work, "pages-to-check.csv"), "w", encoding="utf-8", newline="") as fh:
             w_ = csv.writer(fh); w_.writerow(["pdf_page", "printed_page", "reasons"]); w_.writerows([r["pdf_page"], r["printed_page"], "; ".join(r["reasons"])] for r in res["pages_to_check"])
+    if use_text:                                              # the review report for a text PDF: checks, then the pages to look at
+        from . import review
+        try: review.write_pages(doc, res, differ, os.path.join(work, "review.html"))
+        except Exception as e: log(f"{now()} the review report could not be written: {e}")
     log(f"{now()} wrote {out}: {len(chapters)} parts, {nwords} words, lines lost {lost}, review items {pr[1] + pr[2]} ({res['flags_per_1000_words']} per 1000 words)")
     return res

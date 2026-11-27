@@ -212,6 +212,17 @@ def test_features_figure_numbers_are_counted():
     r = convert("features"); c = check_of(r, "pictures: figures 1 to 3")
     assert c and c[0][0] == "ok", r["res"]["checks"]          # Figure 1, Fig. 2 and the caption of the drawing, Figure 3
 
+def test_features_review_report_shows_each_page_to_check_with_its_picture():
+    r = convert("features"); path = os.path.join(r["work"], "review.html")
+    assert os.path.exists(path), "a text PDF got no review report"
+    t = open(path, encoding="utf8").read(); want = [p["pdf_page"] for p in r["res"]["pages_to_check"]]
+    assert len(want) >= 4 and t.count("<img ") == len(want), (t.count("<img "), want)
+    for p in want: assert f"<tr><td>{p}</td>" in t, p
+    assert "picture with no description" in t and "caption with no picture" in t and "may be a table" in t
+    assert t.count('class="warn"') == r["res"]["warned_checks"] and "EPUBCheck" in t
+    clean = convert("simple"); t2 = open(os.path.join(clean["work"], "review.html"), encoding="utf8").read()
+    assert "Pages to look at: 0" in t2 and "<img " not in t2
+
 def test_features_front_matter_is_recognised_with_landmarks():
     r = convert("features"); lm = r["nav"].split('id="landmarks"')[1]
     for kind in ("titlepage", "copyright-page", "dedication"): assert f'epub:type="{kind}"' in lm, (kind, lm)
