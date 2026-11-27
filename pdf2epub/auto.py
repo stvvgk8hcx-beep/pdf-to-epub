@@ -329,8 +329,8 @@ def contents_pages(pages, bh):
         if inside: out.add(i)
     return out
 
-def build_blocks(pages, labels, H, report, extras=None, front=None):
-    extras = extras or {}; front = front or {}; carry = None; leaving = False
+def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None):
+    extras = extras or {}; front = front or {}; extent = extent or {}; carry = None; leaving = False
     allh = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
     bh = statistics.median(allh) if allh else 10
     widths = sorted(l["x1"] - l["x0"] for lines, dim in pages.values() for l in lines if sum(len(w["t"]) for w in l["words"]) > 20)
@@ -385,6 +385,8 @@ def build_blocks(pages, labels, H, report, extras=None, front=None):
         xs = collections.Counter(round(l["x0"] / (0.25 * bh)) for l in lines)
         Lm = xs.most_common(1)[0][0] * 0.25 * bh
         Lm = statistics.median([l["x0"] for l in lines if abs(l["x0"] - Lm) < 0.4 * bh] or [Lm]); R = max(l["x1"] for l in lines)
+        if i in extent and len(lines) < 6:                     # a table took most of the page: its margins are still the page's margins, or a heading above it is not seen as centred
+            Lm = min(Lm, extent[i][0]); R = max(R, extent[i][1])
         centre = (Lm + R) / 2
         def heading(k, l):
             t = " ".join(w["t"] for w in l["words"]); letters = re.sub(r"[^A-Za-z]", "", t)
@@ -680,6 +682,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     fold_ = lambda t: re.sub(r"[\W_]", "", t.lower())
     lifted = []                                               # lines taken out of the text as captions and tables: the self-check still looks for them
     extras = collections.defaultdict(list); images = {}; pics = []; risk = collections.defaultdict(list); checks = []
+    extent = {i: (min(l["x0"] for l in ls), max(l["x1"] for l in ls)) for i, (ls, d) in pages.items() if ls}      # where the text of each page starts and ends, before tables are lifted out
     if True:                                                  # pictures and tables, in text PDFs and on scanned pages
         lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []; fig_nums = set(); open_table = None
         def note_numbers(ls):                                  # the numbers the book gives its own figures: "Fig. 7" -> 7
@@ -787,7 +790,8 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 else: seg.append(l)
             pages[i] = (out_, pages[i][1])
     front = structure.front_matter(pages, title_page)
-    chapters, bh = build_blocks(pages, labels, H, report, extras, front)
+    touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
+    chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)

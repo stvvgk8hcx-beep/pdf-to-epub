@@ -9,7 +9,7 @@ How each step is judged: `bench` against hand-checked EPUBs. A change that lower
 
 ## 0.3.x Text PDFs without profiles
 - Rebuild spaces from letter positions (run-together and split words). Biggest loss in 0.2.
-- Font mapping table found automatically for private-use characters, flagged when unsure.
+- Font mapping for private-use characters: done in 0.6 for expert fonts, from the published table. Other fonts are still only counted.
 - Notes: find markers (numbers, asterisks) and link them to the note text both ways.
 - Keep small-type notes in place instead of moving them to the end of the part.
 - Benchmark target: all three test books above 97%.
@@ -22,11 +22,13 @@ How each step is judged: `bench` against hand-checked EPUBs. A change that lower
 
 ## 0.5 Done: tables, lists, pictures with captions, front matter. See CHANGELOG.md.
 
-## 0.5.x Structure, what is left
-- Pictures on scanned pages. Drawings made of lines (now only reported).
-- Tables: join the pieces of a long table, row headers, cells that span columns, tables on scans.
-- Lists inside lists. Lists whose text wraps back to the margin.
-- Review report for text PDFs, with a picture of each page on the list of pages to check.
+## 0.6 Done: expert fonts, long tables joined, review report for text PDFs, lists in lists, pictures and tables on scans. See CHANGELOG.md.
+
+## 0.6.x What is left
+- Drawings made of lines in text PDFs (now only reported).
+- Tables: row headers, lists set side by side that look like one table.
+- Numbered lists whose text wraps back to the margin.
+- Private characters in fonts with no published table.
 
 ## 0.6 Trust
 - Run on Windows. Installer script that prints what it found and what is missing.

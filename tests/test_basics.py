@@ -154,6 +154,40 @@ def test_front_matter_pages_are_recognised():
     assert part_kind(dict(title="Bibliography"))[:2] == ("bibliography", "doc-bibliography") and part_kind(dict(title="Notes to the Garden"))[0] == "endnotes"
     assert part_kind(dict(title="The Garden"))[:2] == ("chapter", "doc-chapter") and part_kind(dict(title="Anything", type="copyright-page"))[0] == "copyright-page"
 
+# ---- 0.6: expert fonts, lists inside lists, tables in pieces (made-up words only) ----
+def test_expert_font_characters_get_their_published_letters():
+    from pdf2epub import fontmap
+    assert fontmap.fix("", "GardenExp-Regular") == ("0", "") and fontmap.fix("", "GardenExp-Regular") == ("9", "")
+    assert fontmap.fix("", "RiverExpMT") == ("A", "sc") and fontmap.fix("", "River-SC") == ("Z", "sc")
+    assert fontmap.fix("", "GardenExpert") == ("É", "sc") and fontmap.fix("", "GardenExp") == ("Š", "sc")
+    assert fontmap.fix("", "Garden-Regular") is None        # not an expert font: the character could mean anything
+    assert fontmap.fix("", "GardenExp-Regular") is None     # not in the published table
+    assert not fontmap.is_expert("ExpandedHouse") and not fontmap.is_expert("ModernScript") and fontmap.is_expert("House-OsF")
+
+def test_a_list_under_an_item_is_marked_one_level_down():
+    from pdf2epub.auto import find_lists
+    lines = [LN("1. garden river", 50, 100), LN("• old house", 64, 114), LN("• modern house", 64, 128), LN("2. the river", 50, 142), LN("3. a garden", 50, 156),
+             LN("in a garden the house is old and modern", 36, 170)]
+    role = find_lists(lines, 10, lambda k: False)
+    assert [(r[0], r[-1]) if r else None for r in role] == [("s", 0), ("s", 1), ("s", 1), ("s", 0), ("s", 0), None], role
+    assert role[1][2] == "ul" and role[0][2] == "ol" and role[1][1] != role[0][1]
+
+def test_table_rows_are_placed_by_the_columns_already_known():
+    from pdf2epub import layout
+    class NoRules:
+        def get_drawings(self): return []
+    rows = ["garden |river |house", "modern |12 |340", "old |7 |19", "river |88 |5"]
+    lines = [LN(t, 40, 100 + 14 * k, gap=100) for k, t in enumerate(rows)]
+    lines.append(LN("the old river and a garden", 90, 156))                         # a sub-heading set across the table
+    lines += [LN(t, 40, 170 + 14 * k, gap=100) for k, t in enumerate(["house |41 |600", "garden |3 |77", "river |9 |12", "old |14 |8"])]
+    lines += [LN("the old river is in the garden today and the house is modern", 40, 240 + 14 * k) for k in range(8)]
+    tabs, unsure = layout.find_tables(NoRules(), lines, 10)
+    assert len(tabs) == 1 and not unsure, (len(tabs), unsure)
+    assert [len(r) for r in tabs[0]["rows"]] == [3, 3, 3, 3, 1, 3, 3, 3, 3] and tabs[0]["header"] and not tabs[0]["partial"]
+    bands = layout._bands(tabs[0]["rows"], 3)
+    assert layout.by_bands(LN("house", 140, 300), bands, 3, 10, tabs[0]["rows"])[1]                         # a word standing in the second column goes there
+    assert layout.by_bands(LN("the old river and a garden", 90, 300), bands, 3, 10, tabs[0]["rows"]) is None   # a line across the columns is not a row
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -2,6 +2,53 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.0 (2026-11-27)
+
+The five things 0.5.0 left open.
+
+Fonts
+- Old-style digits and small capitals now come out as real digits and letters. "Expert" fonts store them as private characters. Adobe published which character is which, and the tool uses that table.
+- It is only used for fonts whose names mark them as expert, small-capital or old-style-figure fonts. Anywhere else a private character is still counted and reported.
+- This is a table, not a guess. The plan had been to work the letters out from a second reading of the page. The table made that unnecessary.
+- A line number set against the first word of a line is split from it.
+- A roman page number beside a running head is read, so front matter gets its page numbers.
+- The difficulty score knows the table. The special-fonts book went from 56 to 11.
+
+Tables
+- A long table that came out in pieces is joined: across a sub-heading, across rows that did not fit, and over a page break. A sub-heading becomes one cell across the table.
+- Once the columns are known, words are placed by where they stand, so two cells set close together are still two cells.
+- A table drawn between ruled lines takes every line between its top rule and its bottom rule. Lines above the rule under the heading become the header row.
+- Rows of numbers with no first cell stay rows of their own.
+
+Review report
+- Text PDFs now get `review.html` too: every check, then each page to look at with a small picture of it and the reasons. For pages where the second reading disagrees, the words each reading has that the other lacks.
+
+Lists
+- A list set further in under an item is a list inside that item.
+
+Scans
+- Pictures on scanned pages. A picture is ink where the reading found no words. Captions are tied to them the same way as in text PDFs.
+- Words read without confidence inside a picture are dropped. Words read with confidence stay.
+- Tables on scanned pages, by the same rules. There are no ruled lines or bold type to go by on a scan, so it rests on columns of numbers.
+
+Tests
+- 58 tests: 23 basic, 35 on made-up books. New made-up books: long tables with a list inside a list, and a scanned copy of the features book.
+
+Measured, before and after, on the same machine
+- Special fonts: 95.93% to 98.09%. Precision 97.72% to 97.85%. It ended in FAIL before, with 15,313 characters with no meaning. All 15,313 are now real letters and it no longer fails. Its six table pieces are two whole tables, one of them with its header row, and none is reported as cut short. Contents 91 of 94 matched, as before. Warnings 11 to 10.
+- Verse with endnotes: 98.16%, unchanged. Every page the same as 0.5.0.
+- Scan: 99.59%, unchanged. Two pictures found, both on the back cover.
+- Verse and essays: every page the same as 0.5.0.
+- Philosophy sourcebook: front matter now has its roman page numbers (355 pages numbered before, 400 now). Contents entries on the right page 23 to 28 of 28. Five more running heads removed, all checked. Characters with no meaning 243 to 211.
+- EPUBCheck: 0 messages on all five books and on the made-up ones.
+
+Not done yet
+- A concordance set as three lists side by side is still reported as "may be a table" and kept as text.
+- Private characters in fonts that are not expert fonts (Greek and phonetic fonts in one book).
+- Numbered lists whose text wraps back to the margin.
+- Ruled lines on scans are not used. Pictures are not looked for on the cover-like pages the tool skips.
+- Ace was not run on this version.
+
 ## 0.5.0 (2026-11-26)
 
 Structure. Pictures, tables, lists and front matter. Plus the two things 0.4.0 left open.

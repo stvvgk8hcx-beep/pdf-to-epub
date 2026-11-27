@@ -11,7 +11,8 @@ I made it because PDFs are hard to read on a phone and with assistive tech.
 - It checks its own work: contents page against headings, notes against note numbers, a second reading of sample pages, and EPUBCheck.
 - It ends with ALL CHECKS PASSED, WITH WARNINGS, or FAIL.
 - Notes are linked both ways. Two-column pages are read in order.
-- Pictures are placed with their captions. Tables and lists come out as real tables and lists. When it cannot tell if something is a table, it keeps the text and tells you the page.
+- Pictures are placed with their captions, in text PDFs and on scans. Tables and lists come out as real tables and lists. When it cannot tell if something is a table, it keeps the text and tells you the page.
+- Old-style digits and small capitals stored as private characters get their real letters back.
 - The title page, copyright page and dedication are marked for navigation.
 - It lists the pages to look at first, with the reason for each.
 - No AI runs when you use it.
@@ -60,7 +61,7 @@ A whole folder at once:
 python -m pdf2epub batch my-pdfs my-epubs
 ```
 
-Open `work/review.html`. If a word is wrong, add it to `work/corrections.csv` and run again:
+Open `work/review.html`. For a scan it shows each word the two readings could not settle. If a word is wrong, add it to `work/corrections.csv` and run again:
 
 ```
 python -m pdf2epub auto book.pdf book.epub --work work --corrections work/corrections.csv
@@ -75,7 +76,7 @@ python -m pdf2epub auto book.pdf book.epub --work work --verify-pages 40
 python -m pdf2epub auto book.pdf book.epub --work work --verify-pages all
 ```
 
-`work/pages-to-check.csv` lists the pages that need a look and why.
+`work/review.html` shows every check and each page that needs a look, with a small picture of the page and the reason. `work/pages-to-check.csv` is the same list as a table.
 
 Two books have hand-made profiles that do more for those books (font tables, alt text):
 

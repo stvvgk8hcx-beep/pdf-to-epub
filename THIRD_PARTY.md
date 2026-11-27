@@ -27,6 +27,10 @@ Licences are as reported by each package at the versions above. Check them yours
 - Tesseract OCR (Apache-2.0): not shipped. You install it. Called as a separate program.
 - tessdata legacy English model (Apache-2.0): not shipped. You download it into `tools/`.
 
+## Added in 0.6.0
+
+- The table in `pdf2epub/fontmap.py` is taken from the private-use entries of the Adobe Glyph List (glyphlist.txt, github.com/adobe-type-tools/agl-aglfn). Copyright 2002-2019 Adobe. BSD-3-Clause.
+
 ## Changed in 0.4.0
 
 - pdfminer.six and lingua-language-detector are only needed by the hand-made profiles. They moved to `requirements-profiles.txt`.
