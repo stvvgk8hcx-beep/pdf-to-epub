@@ -101,7 +101,7 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "broken_font"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font"): assert convert(name)["res"]["lines_lost"] == 0
 
 def strip(x): return html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
 def check_of(r, start): return [x for x in r["res"]["checks"] if x[1].startswith(start)]
@@ -168,6 +168,31 @@ def test_a_list_inside_a_list_item_is_inside_it():
     assert "<ul>" not in third and "<ol" not in third
     assert re.findall(r"\bq\d[xyz]?\b", r["text"]) == [m for m in r["truth"]["markers"] if m.startswith("q")]
     assert r["res"]["lists_inside_lists"] == 2 and r["res"]["lines_lost"] == 0
+
+def test_scanned_pages_get_their_pictures_and_captions():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return                       # a scan cannot be read without Tesseract
+    r = convert("scanned"); b = " ".join(r["bodies"][f] for f, t in r["toc"]); figs = re.findall(r"<figure[^>]*>(.*?)</figure>", b, re.S)
+    assert r["res"]["source"] == "OCR"
+    assert len(figs) == 4, len(figs)                          # three pictures and the drawing made of lines: on a scan a drawing is a picture too
+    caps = [strip(re.search(r"<figcaption>(.*?)</figcaption>", f, re.S).group(1)) if "<figcaption>" in f else None for f in figs]
+    assert [c[:3] if c else None for c in caps] == ["Fig", None, "Fig", "Fig"], caps
+    for f in figs: assert "OEBPS/images/" + re.search(r'src="\.\./images/([^"]+)"', f).group(1) in r["names"]
+    assert check_of(r, "pictures: figures 1 to 3") and "alternativeText" not in r["opf"]
+    assert r["res"]["lines_lost"] == 0
+
+def test_scanned_pages_get_their_tables():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    r = convert("scanned"); b = " ".join(r["bodies"].values()); tables = re.findall(r"<table>(.*?)</table>", b, re.S); want = r["truth"]["tables"]
+    assert len(tables) == len(want), (len(tables), [x for x in r["res"]["checks"] if x[1].startswith("tables")])
+    for t, w in zip(tables, want):
+        rows = re.findall(r"<tr>(.*?)</tr>", t, re.S)
+        assert len(rows) == w["rows"] + 1, (len(rows), w["rows"])
+        assert all(len(re.findall(r"<t[dh][ >]", x)) == w["cols"] for x in rows), [len(re.findall(r"<t[dh][ >]", x)) for x in rows]
+        assert len(re.findall(r'<th scope="col">', rows[0])) == w["cols"]
+    c = check_of(r, "EPUBCheck")
+    if c and "was not run" not in c[0][1]: assert c[0][0] == "ok", c
 
 def test_features_columns_that_may_be_a_table_are_kept_as_text_and_reported():
     r = convert("features"); c = check_of(r, "tables: text set out in columns")

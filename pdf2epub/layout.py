@@ -64,6 +64,48 @@ def find_pictures(page, lines, use, has_text=True):
         out.append(dict(x0=r[0], y0=r[1], x1=r[2], y1=r[3]))
     return sorted(out, key=lambda r: (r["y0"], r["x0"]))
 
+def find_pictures_scan(png, lines):
+    """Pictures on a scanned page, as rectangles in the page picture's own pixels.
+
+    The reading has put a box round every word. Blank those boxes out, and what ink is left in a solid patch is a picture:
+    a photograph, a drawing, a map. Patches at the very edge of the page are shadow from the scanner and are left out.
+    """
+    from PIL import Image
+    import numpy as np
+    with Image.open(png) as im: g = im.convert("L"); W, Hh = g.size
+    k = max(1, W // 400); small = np.asarray(g.resize((W // k, Hh // k)))
+    ink = small < min(150, 0.7 * float(np.median(small)))
+    for l in lines:
+        for w in l["words"]:
+            ink[max(0, w["y"] // k - 1):(w["y"] + w["h"]) // k + 2, max(0, w["x"] // k - 1):(w["x"] + w["w"]) // k + 2] = False
+    c = max(4, ink.shape[1] // 40); gh, gw = ink.shape[0] // c, ink.shape[1] // c
+    if gh < 6 or gw < 6: return []
+    dens = ink[:gh * c, :gw * c].reshape(gh, c, gw, c).mean(axis=(1, 3)); on = dens > 0.06
+    on[0, :] = on[-1, :] = False; on[:, 0] = on[:, -1] = False
+    seen = np.zeros_like(on); out = []
+    for y in range(gh):
+        for x in range(gw):
+            if not on[y, x] or seen[y, x]: continue
+            stack = [(y, x)]; seen[y, x] = True; cells = []
+            while stack:
+                a, b = stack.pop(); cells.append((a, b))
+                for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                    p, q = a + da, b + db
+                    if 0 <= p < gh and 0 <= q < gw and on[p, q] and not seen[p, q]: seen[p, q] = True; stack.append((p, q))
+            y0 = min(a for a, b in cells); y1 = max(a for a, b in cells) + 1; x0 = min(b for a, b in cells); x1 = max(b for a, b in cells) + 1
+            if x1 - x0 >= 6 and y1 - y0 >= 3 and len(cells) >= 0.35 * (x1 - x0) * (y1 - y0) and (x1 - x0) * (y1 - y0) >= 24:
+                out.append(dict(x0=x0 * c * k, y0=y0 * c * k, x1=min(W, x1 * c * k), y1=min(Hh, y1 * c * k)))
+    return sorted(out, key=lambda r: (r["y0"], r["x0"]))
+
+def crop(png, r, max_px=1600):
+    """That part of a scanned page, as JPEG bytes."""
+    from PIL import Image
+    import io
+    with Image.open(png) as im:
+        part = im.convert("L").crop((int(r["x0"]), int(r["y0"]), int(r["x1"]), int(r["y1"])))
+        if part.width > max_px: part = part.resize((max_px, max(1, part.height * max_px // part.width)))
+        b = io.BytesIO(); part.save(b, "JPEG", quality=85); return b.getvalue(), part.width, part.height
+
 def caption_lines(lines, k, bh):
     """Indexes of the lines that make up the caption starting at line k: the lines that follow closely in the same type."""
     idx = [k]
@@ -137,6 +179,7 @@ def cells_of(l, gap):
 def rules(page):
     """Horizontal ruled lines on the page: (y, x0, x1)."""
     out = []
+    if page is None: return out                                # a scanned page: nothing is drawn, the rules are part of the picture
     try: drawings = page.get_drawings()
     except Exception: return out
     for d in drawings:

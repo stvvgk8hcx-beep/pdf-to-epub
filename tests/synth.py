@@ -290,6 +290,16 @@ def tables_book(path):
     for p in range(2): b.para(marker=f"h{p + 3:02d}")
     return b.save(path)
 
+def scanned_book(path):
+    """The features book as a scan: every page is one picture, with no text inside the PDF. The right answer is the same."""
+    import tempfile
+    src = os.path.join(tempfile.mkdtemp(), "source.pdf"); truth = features_book(src)
+    a = pymupdf.open(src); out = pymupdf.open()
+    for pg in a:
+        pm = pg.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY)
+        out.new_page(width=pg.rect.width, height=pg.rect.height).insert_image(pg.rect, pixmap=pm)
+    out.save(path); return truth
+
 def broken_font_book(path):
     """A few pages where some letters come out of the PDF as characters with no meaning, as a broken font gives."""
     b = Book(4); b.offset = 0; b.title("Broken Letters"); n = 0
@@ -303,4 +313,4 @@ def broken_font_book(path):
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))

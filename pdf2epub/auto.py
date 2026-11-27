@@ -680,13 +680,13 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     fold_ = lambda t: re.sub(r"[\W_]", "", t.lower())
     lifted = []                                               # lines taken out of the text as captions and tables: the self-check still looks for them
     extras = collections.defaultdict(list); images = {}; pics = []; risk = collections.defaultdict(list); checks = []
-    if use_text:
+    if True:                                                  # pictures and tables, in text PDFs and on scanned pages
         lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []; fig_nums = set(); open_table = None
         def note_numbers(ls):                                  # the numbers the book gives its own figures: "Fig. 7" -> 7
             for l in ls:
                 m = layout.CAPTION.match(layout.text(l))
                 if m and m.group(1).lower().startswith("fig") and m.group(2).isdigit(): fig_nums.add(int(m.group(2)))
-        use = layout.picture_counts(doc); skip = contents_pages(pages, body_h)
+        use = layout.picture_counts(doc) if use_text else {}; skip = contents_pages(pages, body_h)
         said = layout.read_descriptions(pictures or os.path.join(work, "pictures.csv"))
         def as_runs(ls):
             r = []
@@ -694,11 +694,21 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             return r
         for i in sorted(pages):
             lines, dim = pages[i]; gone = set()
-            found = [] if (i == 0 and not lines) else layout.find_pictures(doc[i], lines, use)       # a first page with no text is the cover
+            if use_text: found = [] if (i == 0 and not lines) else layout.find_pictures(doc[i], lines, use)       # a first page with no text is the cover
+            else:                                              # a scanned page: a picture is ink where the reading found no words
+                found = layout.find_pictures_scan(pngs[i], lines) if (lines and i in pngs) else []
+                if found:                                      # stray "words" read inside a picture are not text
+                    inside = lambda w: w.get("c", 100) < 60 and any(r["x0"] <= w["x"] + w["w"] / 2 <= r["x1"] and r["y0"] <= w["y"] + w["h"] / 2 <= r["y1"] for r in found)      # only what was read without confidence: sure words stay in the text
+                    for l in lines:
+                        junk = [w for w in l["words"] if inside(w)]
+                        if junk: report["words_dropped_inside_pictures"] += len(junk); l["words"] = [w for w in l["words"] if not inside(w)]
+                    lines = [l for l in lines if l["words"]]
+                    for l in lines: l["x0"] = l["words"][0]["x"]; l["x1"] = l["words"][-1]["x"] + l["words"][-1]["w"]
+                    pages[i] = (lines, dim)
             if found:
                 caps, lone = layout.match_captions(lines, found, body_h)
                 for n_, r in enumerate(found):
-                    try: data, pw, ph = layout.render(doc[i], r)
+                    try: data, pw, ph = layout.render(doc[i], r) if use_text else layout.crop(pngs[i], r)
                     except Exception: report["pictures_that_could_not_be_drawn"] += 1; continue
                     b = Block("figure"); b.page = i; b.img = (f"p{i + 1:04d}-{n_ + 1}.jpg", pw, ph); b.caption = as_runs([lines[k] for k in caps.get(n_, [])]); b.alt = said.get(b.img[0], "")
                     images[b.img[0]] = data; extras[i].append((r["y0"], b)); gone.update(caps.get(n_, [])); pics.append(b)
@@ -708,7 +718,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 lone = layout.match_captions(lines, [], body_h)[1]
                 if lone: lone_captions.append(i); note_numbers([lines[k] for k in lone])
             rest = [l for k, l in enumerate(lines) if k not in gone]
-            tabs, unsure = layout.find_tables(doc[i], rest, body_h, skip=i in skip)
+            tabs, unsure = layout.find_tables(doc[i] if use_text else None, rest, body_h, skip=i in skip)
             gone = set()
             for t in tabs:
                 rows_ = [[line_runs(dict(words=c)) for c in row] for row in t["rows"]]
@@ -768,7 +778,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
         gaps_ = [k for k in range(1, max(fig_nums) + 1) if k not in fig_nums] if len(fig_nums) >= 3 else []
         if gaps_: checks.append(("warn", f"pictures: the book numbers its figures up to {max(fig_nums)}, but no caption was found for figure {', '.join(str(k) for k in gaps_[:12])}{' and more' if len(gaps_) > 12 else ''}. A picture or its caption may be missing from the EPUB"))
         elif len(fig_nums) >= 3: checks.append(("ok", f"pictures: figures 1 to {max(fig_nums)} each have their caption"))
-        for i in sorted(pages):
+        for i in (sorted(pages) if use_text else []):
             out_, seg = [], []
             for l in pages[i][0] + [None]:                     # columns are looked for in the stretches between rows that are kept whole
                 if l is None or l.get("rowwise"):
@@ -919,7 +929,8 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     for lvl, text in checks: log(f"{now()} {dict(ok='CHECK OK  ', warn='CHECK WARN', fail='CHECK FAIL')[lvl]} {text}")
     if res["pages_to_check"]:
         worst = sorted(res["pages_to_check"], key=lambda r: -len(r["reasons"]))[:8]
-        log(f"{now()} pages to look at first ({len(res['pages_to_check'])} in all, each with its picture and reasons in {os.path.join(work, 'review.html')}, and listed in pages-to-check.csv): " + "; ".join(f"{r['pdf_page']} ({', '.join(r['reasons'])})" for r in sorted(worst, key=lambda r: r["pdf_page"])))
+        where = f"each with its picture and reasons in {os.path.join(work, 'review.html')}, and listed in pages-to-check.csv" if use_text else f"listed with reasons in {os.path.join(work, 'pages-to-check.csv')}"
+        log(f"{now()} pages to look at first ({len(res['pages_to_check'])} in all, {where}): " + "; ".join(f"{r['pdf_page']} ({', '.join(r['reasons'])})" for r in sorted(worst, key=lambda r: r["pdf_page"])))
         with open(os.path.join(work, "pages-to-check.csv"), "w", encoding="utf-8", newline="") as fh:
             w_ = csv.writer(fh); w_.writerow(["pdf_page", "printed_page", "reasons"]); w_.writerows([r["pdf_page"], r["printed_page"], "; ".join(r["reasons"])] for r in res["pages_to_check"])
     if use_text:                                              # the review report for a text PDF: checks, then the pages to look at
