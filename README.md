@@ -8,7 +8,9 @@ I made it because PDFs are hard to read on a phone and with assistive tech.
 
 - `scan` tells you how hard the PDF is, out of 100, and why.
 - `auto` converts it. Text PDFs use the text. Scans use OCR.
-- It checks its own work and gives you a report of the words to look at.
+- It checks its own work: contents page against headings, notes against note numbers, a second reading of sample pages, and EPUBCheck.
+- It ends with ALL CHECKS PASSED, WITH WARNINGS, or FAIL.
+- Notes are linked both ways. Two-column pages are read in order.
 - No AI runs when you use it.
 
 ## What it does not do
@@ -61,7 +63,10 @@ python -m pdf2epub check sumer book.pdf book.epub
 
 ```
 python tests/test_basics.py
+python tests/test_synthetic.py
 ```
+
+The second one builds small PDFs out of made-up sentences, converts them, and checks the result against the known right answer. No real book is used.
 
 ## Rules
 

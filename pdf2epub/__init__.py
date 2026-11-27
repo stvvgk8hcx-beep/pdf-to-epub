@@ -15,4 +15,4 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """pdf-to-epub: convert text PDFs into accessible, reflowable EPUB 3 books, and check the result."""
-__version__ = "0.3.0"
+__version__ = "0.4.0"

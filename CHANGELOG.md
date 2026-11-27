@@ -2,6 +2,38 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.4.0 (2026-11-26)
+
+Robustness. Methods looked up first, then built and measured.
+
+New
+- Test books made of made-up sentences (`tests/synth.py`). Their right answer is known, so the whole converter is tested end to end with no real book. 13 tests on them, 27 tests in all.
+- Two columns. A gutter is found from the gaps that line up down the page, and the left column is read before the right. This is the XY-cut idea, done on word gaps.
+- Second reading. Eight sample pages are read again by OCR from the page picture and compared with the PDF's own text. A text layer that looks fine but is wrong shows up as a low match.
+- Word breaks at wide gaps. Some PDFs store no space between a title and its page number, or between columns.
+- A number at the end of nearly every line is a page number in a list, not a verse line number.
+- The short last line of a paragraph is no longer taken as the first line of the verse after it.
+- A locked PDF is refused with a clear message. The tool does not remove protection.
+- One page that cannot be read no longer stops the whole book. It is counted and reported.
+- `--fast` skips the second reading.
+- Title and author are read from the title page when the PDF has no title inside it and the file name means nothing. Right on six of six test books for the title. The author is only given when the title page shows one clearly.
+- One or two stray raised numbers no longer raise a notes warning.
+
+The made-up test books found three real faults on their first run: columns read across, contents entries glued to their page numbers, and a prose line taken for verse. All three were also wrong in real books.
+
+Measured
+- Verse with endnotes: benchmark 95.97% to 98.16%.
+- Philosophy sourcebook: contents page now readable, 28 of 29 entries matched (was none).
+- Special fonts: contents 90 of 94 matched (was none). Benchmark 95.76% to 95.73%, a small drop.
+- Scan: 99.60%, unchanged.
+- A sixth book, never seen before, with a file name of random characters: all checks passed on the first run. Contents 8 of 8, second reading 99%.
+- Second reading on four text PDFs: 96 to 98% of words agree. 15 to 25 seconds a book.
+
+Not done yet
+- Tables, pictures with captions.
+- The difficulty score still under-rates PDFs with broken font characters.
+- Second reading covers 8 pages, not the whole book.
+
 ## 0.3.0 (2026-11-26)
 
 The tool now judges its own work. Before this it said DONE on anything that did not crash.

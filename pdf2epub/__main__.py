@@ -121,6 +121,7 @@ def main():
     sp = sub.add_parser("auto", help="convert with no profile; uses OCR when the PDF has no text layer")
     sp.add_argument("pdf"); sp.add_argument("epub"); sp.add_argument("--work", default="work"); sp.add_argument("--title"); sp.add_argument("--author")
     sp.add_argument("--corrections", help="CSV of fixes typed after reading review.html (page, find, replace)"); sp.add_argument("--force-ocr", action="store_true")
+    sp.add_argument("--fast", action="store_true", help="skip the second reading of sample pages (saves about half a minute)")
     sp = sub.add_parser("bench", help="compare an automatic EPUB with a trusted one"); sp.add_argument("auto_epub"); sp.add_argument("trusted_epub")
     a = ap.parse_args()
     if a.version or a.cmd is None:
@@ -140,12 +141,12 @@ def main():
     if a.cmd == "auto":
         from . import scan, auto
         sc = scan.scan(a.pdf)
-        res = auto.convert(a.pdf, a.epub, a.work, title=a.title, author=a.author, corrections=a.corrections, force_ocr=a.force_ocr)
+        res = auto.convert(a.pdf, a.epub, a.work, title=a.title, author=a.author, corrections=a.corrections, force_ocr=a.force_ocr, verify=not a.fast)
         bad = res["lines_lost"] > 0 or res.get("failed_checks", 0) > 0
         print(f"{now()} self-check: every line that was read is in the EPUB: {'NO, ' + str(res['lines_lost']) + ' missing' if bad else 'yes'}")
         if res.get("flags_high", 0) + res.get("flags_check", 0): print(f"{now()} {res['flags_high'] + res['flags_check']} words need a person: open {os.path.join(a.work, 'review.html')}")
         if res["source"] == "text layer":
-            advice = "No word-by-word review exists for text PDFs yet: nothing was dropped, but that does not prove the layout is right. Open the EPUB and compare a few pages of each kind with the PDF."
+            advice = "The checks above are the tool's own opinion. Open the EPUB and compare a few pages of each kind with the PDF before relying on it."
             if res.get("broken_ligature_words", 0) > 20: advice = f"{res['broken_ligature_words']} words look broken. " + advice
         else: advice = sc["advice"]
         verdict = "FAIL" if bad else ("DONE, WITH WARNINGS" if res.get("warned_checks", 0) else "DONE, ALL CHECKS PASSED")

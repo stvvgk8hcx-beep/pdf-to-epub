@@ -64,6 +64,7 @@ def text_layer_lines(page, i, stats=None):
             if was and words: words[-1]["sup"] = True
         for k, c in enumerate(cs):
             if c.c.strip():
+                if cur and c.x0 - cur[-1].x1 > 0.9 * cur[-1].size and not is_sup(c): close()      # far apart: separate words (page numbers, columns)
                 if cur and is_sup(c) != is_sup(cur[-1]):
                     close()
                     if is_sup(c) and words: words[-1]["glue"] = True          # the number follows this word with no space
@@ -79,10 +80,51 @@ def text_layer_lines(page, i, stats=None):
         if not words: continue
         lineno = None
         if len(words) >= 2 and re.fullmatch(r"\d{1,4}", words[-1]["t"]) and words[-1]["x"] - (words[-2]["x"] + words[-2]["w"]) > 2.5 * words[-2]["h"]:
-            lineno = words.pop()["t"]                      # a line number set out at the right margin
-            if stats is not None: stats["line_numbers_found"] += 1
+            lnw = words.pop(); lineno = lnw["t"]           # a line number set out at the right margin
         out.append(dict(words=words, x0=words[0]["x"], x1=words[-1]["x"] + words[-1]["w"], y=ln.y0, yb=ln.base, h=ln.size, page=i, lineno=lineno))
+        if lineno: out[-1]["_lnw"] = lnw
+    numbered = [l for l in out if l.get("lineno")]
+    if len(numbered) > 0.5 * len(out):                     # nearly every line ends in a number: a contents page or a table, not line numbers
+        for l in numbered:
+            l["words"].append(l.pop("_lnw")); l["lineno"] = None; l["x1"] = l["words"][-1]["x"] + l["words"][-1]["w"]
+    elif stats is not None: stats["line_numbers_found"] += len(numbered)
     return sorted(out, key=lambda l: (round(l["yb"]), l["x0"]))
+
+def split_columns(lines, bh, stats=None):
+    """Two columns of text side by side come out of a PDF as single lines running across both.
+
+    Find a gutter: an x position that falls inside a wide gap on many lines and that no word lies across.
+    Lines beside the gutter are cut there and read as the whole left column, then the whole right column.
+    """
+    if len(lines) < 8: return lines
+    spans = []                                                 # (line index, gap start, gap end)
+    for k, l in enumerate(lines):
+        ws = l["words"]
+        for n, (a, b) in enumerate(zip(ws, ws[1:])):
+            g0, g1 = a["x"] + a["w"], b["x"]
+            if g1 - g0 > 1.2 * bh and not re.fullmatch(r"[\divxlc.]{1,6}", "".join(w["t"] for w in ws[n + 1:]).lower()): spans.append((k, g0, g1))
+    if len(spans) < 5: return lines
+    best = (0, None)
+    for _, g0, g1 in spans:
+        x = (g0 + g1) / 2; n = len({k for k, a, b in spans if a < x < b})
+        if n > best[0]: best = (n, x)
+    n, x = best
+    if n < 5: return lines
+    members = sorted({k for k, a, b in spans if a < x < b})
+    side = lambda l: "L" if l["x1"] <= x else "R" if l["x0"] >= x else ("S" if any(w["x"] < x < w["x"] + w["w"] for w in l["words"]) else "B")   # left, right, spanning, both
+    lo, hi = members[0], members[-1]
+    while lo > 0 and side(lines[lo - 1]) in "LR": lo -= 1      # lines of one column standing alone still belong to it
+    while hi + 1 < len(lines) and side(lines[hi + 1]) in "LR": hi += 1
+    band = range(lo, hi + 1); kinds = [side(lines[k]) for k in band]
+    both = kinds.count("B")
+    if kinds.count("S") > 0.1 * len(kinds) or n < 0.5 * max(1, both) or kinds.count("L") + both < 4 or kinds.count("R") + both < 3: return lines
+    left, right = [], []
+    for k in band:
+        l = lines[k]; a = [w for w in l["words"] if w["x"] + w["w"] / 2 < x]; b = [w for w in l["words"] if w["x"] + w["w"] / 2 >= x]
+        for part, out in ((a, left), (b, right)):
+            if part: out.append(dict(l, words=part, x0=part[0]["x"], x1=part[-1]["x"] + part[-1]["w"], lineno=None))
+    if stats is not None: stats["two_column_pages"] += 1
+    return lines[:lo] + left + right + lines[hi + 1:]
 
 def has_text_layer(doc, sample=12):
     n = len(doc); idx = sorted(set(int(k * (n - 1) / max(1, sample - 1)) for k in range(sample)))
@@ -255,6 +297,9 @@ def build_blocks(pages, labels, H, report):
         k = len(lines) if (hang or entries or in_contents) else 0
         while k < len(lines):
             if not short[k]: k += 1; continue
+            if k > 0 and not short[k - 1] and not heading(k - 1, lines[k - 1]) and ind[k] < 0.75 * bh and k + 1 < len(lines) \
+               and (lines[k]["yb"] - lines[k - 1]["yb"]) <= 1.15 * (lines[k + 1]["yb"] - lines[k]["yb"]):
+                k += 1; continue                               # ends the paragraph above
             j = k; n_short = 1
             while j + 1 < len(lines) and not heading(j + 1, lines[j + 1]) and (short[j + 1] or (j + 2 < len(lines) and short[j + 2])):
                 j += 1; n_short += short[j]
@@ -358,10 +403,47 @@ figure { margin: 1em 0; text-align: center; } figure img { max-width: 100%; }
 div.cover { text-align: center; } div.cover img { max-width: 100%; max-height: 100vh; }
 """
 
-def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=None, force_ocr=False, log=print):
+def second_reading(doc, raw_words, work, sample=8, log=print):
+    """Read a spread of pages a second way (OCR of the page picture) and compare with the PDF's own text.
+
+    A text layer can be wrong while looking fine: missing spaces, wrong letters from a broken font. The picture of
+    the page does not have those faults, so a low match on a page means the text layer there should not be trusted.
+    Returns a check, or None when there is nothing to compare.
+    """
+    if not ocr.have_tesseract(): return ("warn", "second reading: not run, because Tesseract is not installed. Words in the PDF's text were not checked against the page pictures")
+    fold = lambda t: re.sub(r"[\W_]", "", t.lower())
+    cand = [i for i in sorted(raw_words) if len(raw_words[i]) >= 120]
+    if not cand: return None
+    idx = sorted({cand[int(k * (len(cand) - 1) / max(1, sample - 1))] for k in range(sample)})
+    rates = []
+    for i in idx:
+        png = os.path.join(work, f"verify-{i:04d}.png"); base = os.path.join(work, f"verify-{i:04d}")
+        if not os.path.exists(base + ".tsv"):
+            pm = doc[i].get_pixmap(dpi=200, colorspace=pymupdf.csGRAY); pm.save(png)
+            ocr._run([ocr.tesseract_cmd(), png, base, "--psm", "3", "--dpi", "200", "-l", "eng", "-c", "tessedit_create_tsv=1"])
+        seen = collections.Counter(fold(w["t"]) for l in ocr.read_tsv(base + ".tsv", i) for w in l["words"] if len(fold(w["t"])) >= 3)
+        ours = collections.Counter(x for x in (fold(t) for t in raw_words[i]) if len(x) >= 3)
+        if sum(seen.values()) < 60: continue
+        # hyphenated line ends and ligatures differ between the two readings, so compare letters as well as whole words
+        match = sum((seen & ours).values()) / max(1, max(sum(seen.values()), sum(ours.values())))
+        rates.append((match, i))
+        try: os.remove(png)
+        except OSError: pass
+    if not rates: return None
+    mean = sum(r for r, i in rates) / len(rates); low = sorted((r, i) for r, i in rates if r < 0.85)
+    lvl = "ok" if mean >= 0.9 and not low else ("fail" if mean < 0.75 else "warn")
+    msg = f"second reading: on {len(rates)} sample pages, {mean * 100:.0f}% of words agree between the PDF's text and a fresh reading of the page picture"
+    if low: msg += ". Lowest pages: " + ", ".join(f"{i + 1} ({r * 100:.0f}%)" for r, i in low[:6])
+    return (lvl, msg)
+
+def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=None, force_ocr=False, log=print, verify=True):
     os.makedirs(work, exist_ok=True)
     pymupdf.TOOLS.mupdf_display_errors(False)
-    doc = pymupdf.open(pdf); n = len(doc); H = Hyphenator()
+    try: doc = pymupdf.open(pdf)
+    except Exception as e: raise SystemExit(f"This file could not be opened as a PDF: {e}")
+    if doc.needs_pass: raise SystemExit("This PDF is locked with a password. This tool does not remove protection. Open it with its password in a PDF reader and save an unlocked copy you are entitled to make, or use a file that is not locked.")
+    n = len(doc); H = Hyphenator()
+    if n == 0: raise SystemExit("This PDF has no pages.")
     report = collections.Counter(); pages = {}; flags = []; pngs = {}
     use_text = has_text_layer(doc) and not force_ocr
     fixes = collections.defaultdict(dict)
@@ -371,7 +453,9 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     log(f"{now()} {n} pages, source: {'text layer' if use_text else 'OCR'}")
     if use_text:
         for i in range(n):
-            pages[i] = (text_layer_lines(doc[i], i, report), (doc[i].rect.width, doc[i].rect.height))
+            try: pages[i] = (text_layer_lines(doc[i], i, report), (doc[i].rect.width, doc[i].rect.height))
+            except Exception as e:                           # one damaged page must not stop the whole book
+                pages[i] = ([], (doc[i].rect.width, doc[i].rect.height)); report["pages_that_could_not_be_read"] += 1
         voter = None
     else:
         if not ocr.have_tesseract(): raise SystemExit("This PDF has no text layer and Tesseract is not installed. Install Tesseract, then run again.")
@@ -406,14 +490,26 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                     if w["t"] in fixes[scope]: w["t"] = fixes[scope][w["t"]]; report["corrections_applied"] += 1
             l["words"] = [w for w in l["words"] if w["t"] != ""]
         pages[i] = ([l for l in lines if l["words"]], dim)
+    from . import structure
+    guessed = (None, None, None)
+    if not (title or (doc.metadata.get("title") or "").strip()): guessed = structure.guess_title(pages)
     words_in = [w["t"] for i in sorted(pages) for l in pages[i][0] for w in l["words"]]
+    raw_words = {i: [w["t"] for l in pages[i][0] for w in l["words"]] for i in pages}
     labels = strip_furniture(pages)
     kept = [w["t"] for i in sorted(pages) for l in pages[i][0] for w in l["words"]]
     for i in sorted(pages):
         for l in pages[i][0]: H.feed(" ".join(w["t"] for w in l["words"]))
+    hs_ = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
+    body_h = statistics.median(hs_) if hs_ else 10
+    if use_text:
+        for i in sorted(pages): pages[i] = (split_columns(pages[i][0], body_h, report), pages[i][1])
     chapters, bh = build_blocks(pages, labels, H, report)
     from . import structure
     checks = structure.link_notes(chapters, report) + structure.check_contents(chapters)
+    if use_text and verify:
+        c2 = second_reading(doc, raw_words, work, log=log)
+        if c2: checks.append(c2)
+    if report["pages_that_could_not_be_read"]: checks.append(("warn", f"pages: {report['pages_that_could_not_be_read']} pages could not be read and are missing from the EPUB"))
     bad_pages = sorted(report.pop("_unmapped_pages", []))
     if report["unmapped_characters"]:
         share = report["unmapped_characters"] / max(1, sum(len(w) for w in kept))
@@ -456,7 +552,10 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
         body = "\n".join(o)
         docs.append((fn, ch["title"], XHEAD.format(title=esc(ch["title"]), css="../style.css", lang="en") + f'<body>\n<section epub:type="chapter" role="doc-chapter" aria-labelledby="h-{c + 1}">\n{body}\n</section>\n</body></html>\n'))
         toc.append((1, ch["title"][:80], fn))
-    meta_t = title or doc.metadata.get("title") or os.path.splitext(os.path.basename(pdf))[0]
+    meta_t = title or (doc.metadata.get("title") or "").strip() or guessed[0] or os.path.splitext(os.path.basename(pdf))[0]
+    if not author and not (doc.metadata.get("author") or "").strip() and guessed[1]: author = guessed[1]
+    if guessed[0] and not title: checks.append(("ok", f"title: read from the title page (PDF page {guessed[2] + 1}) as '{guessed[0]}'" + (f", author '{guessed[1]}'" if guessed[1] else ", no author found") + ". Use --title and --author if that is wrong"))
+    elif not title and not (doc.metadata.get("title") or "").strip(): checks.append(("warn", "title: no title could be read from the PDF, so the file name was used. Set it with --title and --author"))
     meta = dict(title=meta_t, lang="en", authors=[(author or doc.metadata.get("author") or "Unknown", author or doc.metadata.get("author") or "Unknown", "aut")], publisher="Unknown",
                 date=datetime.date.today().isoformat(), id="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub:" + meta_t)), source="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub-src:" + meta_t)),
                 cover_alt="Front cover of the book.")
@@ -489,7 +588,6 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if use_text:
         log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
-    if not (title or doc.metadata.get("title")): log(f"{now()} NOTE: the PDF has no title inside it, so the file name was used. Run again with --title and --author to set them.")
     jar = epubcheck_jar()
     if jar:
         import subprocess, shutil

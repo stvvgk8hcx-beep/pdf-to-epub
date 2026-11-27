@@ -128,6 +128,7 @@ def link_notes(chapters, report):
     linked = f_linked + e_linked; report["notes_linked"] = linked
     in_runs = sum(len(g) for g in groups) - e_linked            # numbers in a counted run that still have no note
     if total_refs == 0 and not seqs: return checks
+    if linked == 0 and total_refs < 3 and not seqs: return checks        # a stray raised number or two is not a notes system
     if linked == 0:
         checks.append(("warn", f"notes: {total_refs} raised numbers found, but no matching numbered notes (at the foot of pages or in a notes section), so none are linked"))
         return checks
@@ -151,7 +152,7 @@ def check_contents(chapters):
         t = text_of(runs).strip()
         m = re.match(r"^(.*?)[\s.·]*\b(\d{1,4}|[ivxlc]{1,7})$", t)
         if m and len(fold(m.group(1))) >= 3: entries.append((m.group(1).strip(), m.group(2).lower()))
-    if len(entries) < 4: return [("warn", f"contents: a contents page was found but only {len(entries)} entries with page numbers could be read from it, too few to check the headings against")]
+    if len(entries) < 3: return [("warn", f"contents: a contents page was found but only {len(entries)} entries with page numbers could be read from it, too few to check the headings against")]
     heads = []
     for ch in chapters:
         page = None
@@ -170,3 +171,57 @@ def check_contents(chapters):
     out = [(lvl, f"contents: {found} of {len(entries)} entries on the contents page match a heading that was found; {right_page} of those on the page the book gives")]
     for t in missing[:12]: out.append(("warn", f"contents: no heading found for the entry '{t}'"))
     return out
+
+
+SMALL_WORDS = {"a", "an", "the", "of", "and", "in", "on", "to", "for", "with", "or", "by", "from"}
+NOT_A_NAME = SMALL_WORDS | {"new", "edition", "second", "third", "revised", "translated", "translation", "edited", "introduction", "notes", "volume", "complete",
+                            "press", "university", "classics", "library", "series", "books", "publishing", "company", "poems", "works", "essays", "selected"}
+
+def title_case(t):
+    """Titles are often stored all in capitals or all in lower case. Give them ordinary capitals."""
+    letters = re.sub(r"[^A-Za-z]", "", t)
+    if not letters or not (letters.isupper() or letters.islower()): return t
+    ws = t.lower().split()
+    return " ".join(w if (w in SMALL_WORDS and k) else w[:1].upper() + w[1:] for k, w in enumerate(ws))
+
+def guess_title(pages, first=8):
+    """Read the title and, when it is clear, the author from the title page. Returns (title, author, page index) or (None, None, None).
+
+    The title page is the early page with the largest type and few lines. If a half-title page before it carries a
+    line or two that also appear on the title page, those words are the title; otherwise the largest type is.
+    An author is only reported when a short line of name-like words stands out in large type.
+    """
+    early = []
+    for i in sorted(pages)[:first]:
+        lines = [l for l in pages[i][0] if len(re.sub(r"[^A-Za-z]", "", "".join(w["t"] for w in l["words"]))) >= 3]
+        lines = [l for l in lines if not re.search(r"intentionally", " ".join(w["t"] for w in l["words"]), re.I)]
+        if lines: early.append((i, lines))
+    if not early: return None, None, None
+    sizes = sorted(l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"])
+    body = sizes[len(sizes) // 2] if sizes else 10
+    cands = [(max(l["h"] for l in lines), i, lines) for i, lines in early if len(lines) <= 16 and max(l["h"] for l in lines) >= 1.3 * body]
+    if not cands: return None, None, None
+    big, ti, lines = max(cands, key=lambda c: (round(c[0]), -c[1] if False else len(c[2])))
+    text = lambda l: " ".join(w["t"] for w in l["words"]).strip()
+    lines = sorted(lines, key=lambda l: l["yb"])
+    title_lines = None
+    for i, hl in early:                                        # a half-title page: a page of one to three lines, all found on the title page
+        if i >= ti or len(hl) > 3: continue
+        want = [fold(text(l)) for l in hl]
+        hit = [l for l in lines if fold(text(l)) in want]
+        if len(hit) == len(hl): title_lines = hit; break
+    if title_lines is None: title_lines = [l for l in lines if l["h"] >= 0.92 * big]
+    title = title_case(" ".join(text(l) for l in title_lines))
+    used = {id(l) for l in title_lines}; author = None; groups = []
+    for l in lines:
+        if id(l) in used or l["h"] < 1.3 * body: continue
+        if groups and abs(groups[-1][-1]["h"] - l["h"]) < 0.5 and l["yb"] - groups[-1][-1]["yb"] < 2.2 * l["h"]: groups[-1].append(l)
+        else: groups.append([l])
+    best = None
+    for g in groups:
+        ws = " ".join(text(l) for l in g).split()
+        if 1 <= len(ws) <= 4 and all(re.fullmatch(r"[A-Za-z][A-Za-z.’'\-]*", w) for w in ws) and not any(w.lower().strip(".") in NOT_A_NAME for w in ws):
+            if best is None or g[0]["h"] > best[0]: best = (g[0]["h"], " ".join(ws))
+    if best: author = title_case(best[1])
+    if len(fold(title)) < 3: return None, None, None
+    return title, author, ti
