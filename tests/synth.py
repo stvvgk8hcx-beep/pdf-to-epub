@@ -144,9 +144,9 @@ class Book:
                 if j == 0: s.text(LEFT + 14, s.y, f"{k + 1}.", BODY)
                 s.justified(ws, LEFT + 28, RIGHT, s.y, last=True); s.y += LEAD
         s.truth.setdefault("lists", []).append(("ol", n)); s.y += 6
-    def table(s, rows=5, cols=3, ruled=True, bold_head=True, caption=None, tag="t", empty=None):
+    def table(s, rows=5, cols=3, ruled=True, bold_head=True, caption=None, tag="t", empty=None, subhead_after=None, blank_first=(), flow=False):
         """A table: a header row of words, then rows with a word in the first column and numbers in the others."""
-        s.need(rows + 4); xs = [LEFT + 10 + k * (RIGHT - LEFT - 20) / cols for k in range(cols)]; right = RIGHT - 10
+        s.need(4 if flow else rows + 4); xs = [LEFT + 10 + k * (RIGHT - LEFT - 20) / cols for k in range(cols)]; right = RIGHT - 10
         if caption: s.text(LEFT + 10, s.y, caption, 9); s.y += LEAD + 2
         if ruled: s.page.draw_line((LEFT + 10, s.y - 10), (right, s.y - 10), width=0.6)
         cells = []; head = [f"{tag}h{k + 1} {s.rng.choice(WORDS)}" for k in range(cols)]
@@ -156,10 +156,14 @@ class Book:
         for r in range(rows):
             row = [f"{tag}{r + 1}1 {s.rng.choice(WORDS)}"] + [str(s.rng.randint(10, 9999)) for k in range(1, cols)]
             if empty == (r, len(row) - 2): row[-2] = ""                                # a cell left empty, as real tables have
+            if r in blank_first: row[0] = ""                                           # a row that carries on under the one above: no first cell
+            if flow and s.y + LEAD > s.foot_y: s.new_page()                            # a long table runs on to the next page
             cells.append(row)
             for k, t in enumerate(row):
                 if t: s.text(xs[k], s.y, t, BODY)
             s.y += LEAD
+            if subhead_after == r:                                                     # a sub-heading set across the table
+                t = f"{tag}sub {s.rng.choice(WORDS)} {s.rng.choice(WORDS)}"; cells.append([t]); s.text(LEFT + 60, s.y, t, BODY, "tiit"); s.y += LEAD
         if ruled: s.page.draw_line((LEFT + 10, s.y - 10), (right, s.y - 10), width=0.6)
         s.truth.setdefault("tables", []).append(dict(rows=rows, cols=cols, head=head, cells=cells, caption=caption)); s.y += LEAD
     def columns_of_words(s, rows=6, tag="w"):
@@ -253,6 +257,18 @@ def features_book(path, starts=None):
     b.new_page(); b.para(marker="d06"); b.drawing("Figure 3. A box with a line across it"); b.para(marker="d07")
     return b.save(path)
 
+def tables_book(path):
+    """Tables that come out in pieces unless they are joined: a sub-heading across the table, a table that runs over two pages, and a ruled table with rows that leave the first cell empty."""
+    b = Book(5); b.offset = 0; b.title("Long Tables")
+    for p in range(2): b.para(marker=f"g{p + 1:02d}")
+    b.table(rows=8, cols=3, ruled=False, bold_head=True, tag="s", subhead_after=3)
+    for p in range(2): b.para(marker=f"g{p + 3:02d}")
+    b.table(rows=7, cols=4, ruled=True, bold_head=True, tag="r", blank_first=(2, 3, 5))
+    for p in range(8): b.para(marker=f"g{p + 5:02d}")
+    b.table(rows=46, cols=3, ruled=False, bold_head=True, tag="v", flow=True)
+    for p in range(2): b.para(marker=f"g{p + 13:02d}")
+    return b.save(path)
+
 def broken_font_book(path):
     """A few pages where some letters come out of the PDF as characters with no meaning, as a broken font gives."""
     b = Book(4); b.offset = 0; b.title("Broken Letters"); n = 0
@@ -266,4 +282,4 @@ def broken_font_book(path):
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))

@@ -158,7 +158,7 @@ def strip_furniture(pages):
     # where running heads sit: the height on the page that the first line of many pages shares
     firsts = collections.Counter(round(lines[0]["yb"] / 2) for lines, dim in pages.values() if lines and lines[0]["yb"] < 0.14 * dim[1])
     head_y = None
-    if firsts and firsts.most_common(1)[0][1] >= max(4, 0.3 * len(pages)): head_y = firsts.most_common(1)[0][0] * 2
+    if firsts and firsts.most_common(1)[0][1] >= max(3, 0.3 * len(pages)): head_y = firsts.most_common(1)[0][0] * 2
     for i, (lines, dim) in pages.items():
         if not lines: continue
         Hh = dim[1]; bh = statistics.median(l["h"] for l in lines)
@@ -654,7 +654,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     lifted = []                                               # lines taken out of the text as captions and tables: the self-check still looks for them
     extras = collections.defaultdict(list); images = {}; pics = []; risk = collections.defaultdict(list); checks = []
     if use_text:
-        lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []; fig_nums = set()
+        lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []; fig_nums = set(); open_table = None
         def note_numbers(ls):                                  # the numbers the book gives its own figures: "Fig. 7" -> 7
             for l in ls:
                 m = layout.CAPTION.match(layout.text(l))
@@ -684,10 +684,21 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             tabs, unsure = layout.find_tables(doc[i], rest, body_h, skip=i in skip)
             gone = set()
             for t in tabs:
-                b = Block("table"); b.page = i; b.header = t["header"]; b.rows = [[line_runs(dict(words=c)) for c in row] for row in t["rows"]]; b.caption = as_runs([rest[k] for k in t["caption"]])
-                extras[i].append((t["y"], b)); gone.update(t["used"]); gone.update(t["caption"]); report["tables"] += 1; table_pages.append(i)
-                if not t["header"]: headless.append(i)
-                if t["partial"]: cut_short.append(i)
+                rows_ = [[line_runs(dict(words=c)) for c in row] for row in t["rows"]]
+                opens = min(t["used"] + t["caption"]) == 0 and not found                 # nothing on the page above it
+                if opens and open_table is not None and open_table[1] == i - 1 and open_table[0].cols == t["cols"] and not t["caption"]:
+                    b = open_table[0]                          # the table at the foot of the page before goes on here: one table
+                    if b.header and structure.fold("".join(structure.text_of(c) for c in rows_[0])) == structure.fold("".join(structure.text_of(c) for c in b.rows[0])): rows_ = rows_[1:]      # the header row printed again
+                    b.rows += rows_; gone.update(t["used"]); report["tables_joined_over_a_page_break"] += 1
+                    if t["partial"] and i not in cut_short: cut_short.append(i)
+                else:
+                    b = Block("table"); b.page = i; b.header = t["header"]; b.rows = rows_; b.cols = t["cols"]; b.caption = as_runs([rest[k] for k in t["caption"]])
+                    extras[i].append((t["y"], b)); gone.update(t["used"]); gone.update(t["caption"]); report["tables"] += 1; table_pages.append(i)
+                    if not t["header"]: headless.append(i)
+                    if t["partial"]: cut_short.append(i)
+                closes = max(t["used"] + t["caption"]) == len(rest) - 1
+                open_table = (b, i) if closes else None
+            if not tabs and lines: open_table = None
             if unsure:                                         # where the page is plainly two columns of text, these rows are part of the columns, as before
                 left = [l for k, l in enumerate(rest) if k not in gone]; trial = {id(l) for l in split_columns(left, body_h)}
                 in_runs = {id(rest[k]) for run in unsure for k in run}
@@ -775,9 +786,10 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             elif b.kind == "table":
                 o.append("<table>")
                 if b.caption: o.append(f"<caption>{runs_html(b.caption, ctx)}</caption>")
-                rows = list(b.rows)
+                rows = list(b.rows); wide = max(len(r) for r in rows)
                 if b.header: o.append("<thead><tr>" + "".join(f'<th scope="col">{runs_html(c, ctx)}</th>' for c in rows.pop(0)) + "</tr></thead>")
-                o.append("<tbody>"); o += ["<tr>" + "".join(f"<td>{runs_html(c, ctx)}</td>" for c in r) + "</tr>" for r in rows]; o.append("</tbody></table>")
+                cell = lambda r, c: f'<td colspan="{wide}">{runs_html(c, ctx)}</td>' if len(r) == 1 and wide > 1 else f"<td>{runs_html(c, ctx)}</td>"
+                o.append("<tbody>"); o += ["<tr>" + "".join(cell(r, c) for c in r) + "</tr>" for r in rows]; o.append("</tbody></table>")
             elif b.kind == "figure":
                 fig_n += 1; name, pw, ph = b.img
                 alt = b.alt or ("Picture with no description yet. Its caption follows." if b.caption else "Picture with no description yet.")

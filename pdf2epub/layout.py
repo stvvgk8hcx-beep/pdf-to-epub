@@ -148,9 +148,23 @@ def _bands(rows, n):
     """Left and right edge of each column, from the cells that are filled."""
     bands = []
     for j in range(n):
-        full = [r[j] for r in rows if r[j]]
+        full = [r[j] for r in rows if len(r) == n and r[j]]    # a row of one cell runs across the whole table and says nothing about the columns
         bands.append((min(c[0]["x"] for c in full), max(c[-1]["x"] + c[-1]["w"] for c in full)))
     return bands
+
+def by_bands(l, bands, n, bh, rows=None):
+    """The words of a line dealt into the table's columns by where they stand. None when a word lies across two columns or outside
+    the table, or (when the rows so far are given) when a cell does not start where a left-aligned column starts."""
+    ws = l["words"] + ([l["_lnw"]] if l.get("_lnw") is not None and l.get("lineno") else []); row = [[] for _ in range(n)]
+    if not any(ch.isalnum() for w in ws for ch in w["t"]): return None
+    for w in ws:
+        m = max((k for k in range(n) if bands[k][0] - 0.5 * bh <= w["x"]), default=None)
+        if m is None or (m + 1 < n and w["x"] + w["w"] > bands[m + 1][0] + 0.3 * bh) or (m == n - 1 and w["x"] + w["w"] > bands[m][1] + 3 * bh): return None
+        row[m].append(w)
+    for m in range(n if rows else 0):
+        ls = [r[m][0]["x"] for r in rows if len(r) == n and r[m]]
+        if row[m] and len(ls) >= 2 and max(ls) - min(ls) < 0.8 * bh and abs(row[m][0]["x"] - statistics.median(ls)) > 0.8 * bh: return None
+    return row
 
 def find_tables(page, lines, bh, skip=False):
     """Find tables on one page of a text PDF.
@@ -176,22 +190,17 @@ def find_tables(page, lines, bh, skip=False):
                 b = _bands(rows + [c], n)
                 if all(b[m][1] + 0.3 * bh < b[m + 1][0] for m in range(n - 1)): rows.append(c); used.append([j + 1]); j += 1; continue
                 break
-            if len(c) < n and len(rows) >= 2:                  # fewer pieces than columns: a row with empty cells, or the rest of a cell that ran on
-                b = _bands(rows, n); where = []
-                for piece in c:
-                    px0, px1 = piece[0]["x"], piece[-1]["x"] + piece[-1]["w"]
-                    hit = [m for m in range(n) if px0 >= b[m][0] - 0.5 * bh and px1 <= (b[m + 1][0] - 0.3 * bh if m + 1 < n else b[m][1] + 2 * bh)]
-                    where.append(hit[0] if hit else None)
-                if None not in where and all(x < y for x, y in zip(where, where[1:])):
-                    more = j + 2 < len(lines) and len(cells[j + 2]) >= 2
-                    if 0 not in where and more and l1["yb"] - l0["yb"] < 1.6 * max(l0["h"], l1["h"]):
-                        rows[-1] = [list(x) for x in rows[-1]]
-                        for piece, m in zip(c, where): rows[-1][m] = rows[-1][m] + piece
-                        used[-1].append(j + 1); j += 1; continue
-                    if 0 in where and len(c) >= 2:
-                        row = [[] for _ in range(n)]
-                        for piece, m in zip(c, where): row[m] = piece
-                        rows.append(row); used.append([j + 1]); j += 1; continue
+            if len(rows) >= 3 or (len(c) < n and len(rows) >= 2):      # the gaps do not show the columns here: place each word by the columns already known
+                row = by_bands(lines[j + 1], _bands(rows, n), n, bh, rows); filled = [m for m in range(n) if row and row[m]]
+                if row and len(filled) >= 2 and filled[0] == 0:           # a row with a cell left empty, or with two cells set close together
+                    rows.append(row); used.append([j + 1]); j += 1; continue
+                if row and len(filled) >= 2 and all(NUMERIC.match(" ".join(w["t"] for w in row[m])) for m in filled):      # numbers under the row above, with no first cell: a row of its own, not the end of a long cell
+                    rows.append(row); used.append([j + 1]); j += 1; continue
+                more = j + 2 < len(lines) and len(cells[j + 2]) >= 2
+                if row and filled and filled[0] > 0 and more and l1["yb"] - l0["yb"] < 1.6 * max(l0["h"], l1["h"]):      # the rest of a cell that ran on to a second line
+                    rows[-1] = [list(x) for x in rows[-1]]
+                    for m in filled: rows[-1][m] = rows[-1][m] + row[m]
+                    used[-1].append(j + 1); j += 1; continue
             break
         if len(rows) < 3: k += 1; continue
         b = _bands(rows, n); flat = lambda cell: " ".join(w["t"] for w in cell)
@@ -216,18 +225,84 @@ def find_tables(page, lines, bh, skip=False):
         y_h = max(bottom(lines[u]) for u in used[0]); r_head = any(span(ru) and y_h - 0.6 * bh <= ru[0] <= min(lines[u]["y"] for u in used[1]) + 0.3 * bh for ru in ruled)
         boxed = r_above and r_below
         share = sum(len(u) for u in used) / len(lines)
-        by_numbers = any(numeric) and not all(numeric) and share < 0.7 and len(rows) >= 4      # weakest evidence: needs more rows
+        by_numbers = any(numeric) and not all(numeric) and len(rows) >= 4 and (share < 0.7 or len(rows) >= 8)      # weakest evidence: needs more rows, and many more to fill a page
         sure = aligned == n and ((n >= 3 and (boxed or r_head or head_style or by_numbers)) or (n == 2 and boxed and not page_refs))
         if sure:
             header = bool(r_head or head_style or (any(numeric) and len(rows) >= 4 and not any(NUMERIC.match(flat(c)) for c in rows[0])))
             first, last = used[0][0], used[-1][-1]             # rows right beside it that did not fit its columns: the table may be cut short
             partial = (first > 0 and len(cells[first - 1]) >= 2 and 0 < lines[first]["yb"] - lines[first - 1]["yb"] < 3.2 * bh) or (last + 1 < len(lines) and len(cells[last + 1]) >= 2 and 0 < lines[last + 1]["yb"] - lines[last]["yb"] < 3.2 * bh)
             tables.append(dict(rows=rows, used=[u for us in used for u in us], y=y_top, header=header, cols=n, partial=partial, weak=not (boxed or r_head or head_style)))
-        elif aligned == n and not page_refs and (n >= 3 or (len(rows) >= 4 and statistics.median(len(c) for r in rows for c in r if c) <= 4)): unsure.append([u for us in used for u in us])
+        elif aligned == n and not page_refs and (n >= 3 or (len(rows) >= 4 and statistics.median(len(c) for r in rows for c in r if c) <= 4)): unsure.append(dict(rows=rows, used=[u for us in used for u in us], cols=n))
         k = j + 1
     # a table known only by its numbers, on a page where other rows with as many columns could not be settled, is not settled either
-    for t in [t for t in tables if t["weak"] and any(len(cells[u[0]]) == t["cols"] for u in unsure)]:
-        tables.remove(t); unsure.append(t["used"])
+    for t in [t for t in tables if t["weak"] and any(u["cols"] == t["cols"] for u in unsure)]:
+        tables.remove(t); unsure.append(dict(rows=t["rows"], used=t["used"], cols=t["cols"]))
+    # one long table often comes out in pieces: a sub-heading across it, or a row that did not fit, ends a run. Join a table to the
+    # piece that follows it when that piece has the same columns in the same places and at most three lines lie between them.
+    joined = True
+    while joined:
+        joined = False
+        pieces = sorted([("t", t) for t in tables] + [("u", u) for u in unsure], key=lambda q: min(q[1]["used"]))
+        for (ka, A), (kb, B) in zip(pieces, pieces[1:]):
+            n = A["cols"]
+            if ka != "t" or B["cols"] != n or (kb == "u" and A["weak"]): continue
+            last, first = max(A["used"]), min(B["used"]); between = list(range(last + 1, first)); seq = [last] + between + [first]
+            if len(between) > 3 or any(not (0 < lines[q]["yb"] - lines[p_]["yb"] <= 3.2 * max(bh, lines[p_]["h"])) for p_, q in zip(seq, seq[1:])): continue
+            bA, bB = _bands(A["rows"], n), _bands(B["rows"], n); both = _bands(A["rows"] + B["rows"], n)
+            if any(min(bA[m][1], bB[m][1]) <= max(bA[m][0], bB[m][0]) and abs(bA[m][0] - bB[m][0]) > 1.5 * bh for m in range(n)): continue      # a column that moved
+            if not all(both[m][1] + 0.3 * bh < both[m + 1][0] for m in range(n - 1)): continue
+            mid = []
+            for q in between:                                  # a line between the pieces: a row, if its words stand in the columns; else one cell across the table
+                row = by_bands(lines[q], both, n, bh, A["rows"] + B["rows"])
+                mid.append(row if row and sum(1 for c in row if c) >= 2 and row[0] else [[w for c in cells[q] for w in c]])
+            A["rows"] = A["rows"] + mid + B["rows"]
+            A["used"] = A["used"] + between + B["used"]
+            (tables if kb == "t" else unsure).remove(B); joined = True; break
+    taken = {u for t in tables for u in t["used"]}
+    for t in tables:                                           # rows straight after the table that stand in its columns belong to it too
+        n = t["cols"]; q = max(t["used"]) + 1
+        while q < len(lines) and q not in taken and 0 < lines[q]["yb"] - lines[q - 1]["yb"] <= 3.2 * max(bh, lines[q - 1]["h"]) and len(cells[q]) >= 2:
+            row = by_bands(lines[q], _bands(t["rows"], n), n, bh, t["rows"])
+            if not (row and row[0] and sum(1 for c in row if c) >= 2): break
+            t["rows"] = t["rows"] + [row]; t["used"] = t["used"] + [q]; taken.add(q); q += 1
+    for u in [u for u in unsure if any(x in taken for x in u["used"])]: unsure.remove(u)
+    # a table drawn between ruled lines of one width: every line of text between the top rule and the bottom rule is part of it
+    boxes = collections.defaultdict(list)
+    for y, x0, x1 in (ruled or []): boxes[(round(x0 / 3), round(x1 / 3))].append(y)
+    for ys in boxes.values():
+        top, foot = min(ys), max(ys); inside = [q for q, l in enumerate(lines) if l["y"] >= top - 1 and l["yb"] <= foot + 1]
+        own = [t for t in tables if set(t["used"]) <= set(inside)]
+        if len(ys) < 2 or len(inside) < 3 or len(own) != 1 or len(inside) == len(own[0]["used"]): continue
+        t = own[0]; n = t["cols"]; b = _bands(t["rows"], n); first = min(t["used"])
+        def loose(q):                                          # each piece of the line goes to the column that starts where it starts
+            row = [[] for _ in range(n)]; last = -1
+            for piece in cells[q]:
+                m = min(range(n), key=lambda k: abs(b[k][0] - piece[0]["x"]))
+                if abs(b[m][0] - piece[0]["x"]) > bh or m <= last: return [[w for c in cells[q] for w in c]]      # no: one cell across the table
+                row[m] = piece; last = m
+            return row
+        under = [y for y in sorted(ys) if y > top + 1 and any(lines[q]["yb"] <= y + 1 for q in inside) and y <= lines[first]["y"] + 1]
+        head = [q for q in inside if under and lines[q]["yb"] <= under[-1] + 1 and q < first]      # the lines above the rule that closes the heading
+        rows = []
+        if head:
+            hr = [[] for _ in range(n)]
+            for q in head:
+                r = loose(q)
+                if len(r) != n: hr = None; break
+                hr = [a_ + c for a_, c in zip(hr, r)]
+            if hr: rows.append(hr)
+            else: head = []
+        for q in inside:
+            if q in head: continue
+            r = by_bands(lines[q], b, n, bh, t["rows"])
+            rows.append(r if r and any(r) else loose(q))
+        t.update(rows=rows, used=list(inside), y=min(lines[q]["y"] for q in inside), header=bool(head) or t["header"], weak=False)
+        for o in [o for o in tables if o is not t and set(o["used"]) & set(inside)]: tables.remove(o)
+        for u in [u for u in unsure if set(u["used"]) & set(inside)]: unsure.remove(u)
+    for t in tables:                                           # rows right beside a table that did not fit its columns: it may still be cut short
+        first, last = min(t["used"]), max(t["used"])
+        t["partial"] = (first > 0 and len(cells[first - 1]) >= 2 and 0 < lines[first]["yb"] - lines[first - 1]["yb"] < 3.2 * bh) or (last + 1 < len(lines) and len(cells[last + 1]) >= 2 and 0 < lines[last + 1]["yb"] - lines[last]["yb"] < 3.2 * bh)
+    unsure = [u["used"] for u in unsure]
     # a caption line "Table 3 ..." directly above or below belongs to the table
     for t in tables:
         t["caption"] = []

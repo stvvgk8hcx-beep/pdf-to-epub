@@ -142,6 +142,19 @@ def test_features_tables_have_rows_cells_and_header_cells():
         if want["caption"]: assert strip(re.search(r"<caption>(.*?)</caption>", t, re.S).group(1)) == want["caption"]
     assert "Table 1." not in re.sub(r"<table>.*?</table>", "", b, flags=re.S), "the table caption is also in the running text"
 
+def test_long_tables_come_out_whole():
+    r = convert("tables"); b = " ".join(r["bodies"].values()); tables = re.findall(r"<table>(.*?)</table>", b, re.S); want = r["truth"]["tables"]
+    assert len(tables) == len(want), (len(tables), len(want), [x for x in r["res"]["checks"] if x[1].startswith("tables")])
+    for t, w in zip(tables, want):
+        head = [strip(x) for x in re.findall(r'<th scope="col">(.*?)</th>', t, re.S)]
+        assert head == w["head"], (head, w["head"])
+        rows = [[strip(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)] for row in re.findall(r"<tr>(.*?)</tr>", t.split("<tbody>")[1], re.S)]
+        assert rows == w["cells"], ([x for x in zip(rows, w["cells"]) if x[0] != x[1]][:3], len(rows), len(w["cells"]))
+    assert re.search(r'<td colspan="3">(<i>)?ssub ', tables[0]), "the sub-heading is not a cell across the table"
+    assert not check_of(r, "tables: text set out in columns") and not [x for x in r["res"]["checks"] if "cut short" in x[1]], r["res"]["checks"]
+    assert r["res"]["tables_joined_over_a_page_break"] >= 1 and r["res"]["lines_lost"] == 0
+    assert re.findall(r"\bg\d{2}\b", r["text"]) == [f"g{k:02d}" for k in range(1, 15)]
+
 def test_features_columns_that_may_be_a_table_are_kept_as_text_and_reported():
     r = convert("features"); c = check_of(r, "tables: text set out in columns")
     assert c and c[0][0] == "warn" and str(r["truth"]["unsure_pages"][0]) in c[0][1], c
