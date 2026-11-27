@@ -88,6 +88,11 @@ def test_missing_page_numbers_are_filled_from_neighbours():
     assert got[12] == "6" and got[14] == "8" and got[7] == "1" and got[4] == "iv"
     assert heading_case("tablet iv") == "Tablet IV" and heading_case("a poem for the ages") == "A Poem for the Ages" and heading_case("Mixed Case") == "Mixed Case"
 
+def test_note_numbers_are_grouped_into_runs_and_strays_ignored():
+    from pdf2epub.structure import sequences
+    groups, strays = sequences([1, 1, 2, 3, 4, 5, 1, 1, 6, 7, 8, 2, 9, 10, 1, 2, 3, 4])
+    assert [len(g) for g in groups] == [11, 4] and strays == 3
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

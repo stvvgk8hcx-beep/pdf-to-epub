@@ -5,7 +5,9 @@ No AI in the loop when it runs. A person checks only what the tool flags.
 
 How each step is judged: `bench` against hand-checked EPUBs. A change that lowers a score does not go in.
 
-## 0.3 Text PDFs without profiles
+## 0.3 Done: self-checks and note linking. See CHANGELOG.md.
+
+## 0.3.x Text PDFs without profiles
 - Rebuild spaces from letter positions (run-together and split words). Biggest loss in 0.2.
 - Font mapping table found automatically for private-use characters, flagged when unsure.
 - Notes: find markers (numbers, asterisks) and link them to the note text both ways.

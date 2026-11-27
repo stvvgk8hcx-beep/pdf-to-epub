@@ -68,7 +68,7 @@ def scan(pdf, sample=10, log=print):
         else: parts.append((20, "Tesseract not installed", "cannot read this PDF at all until it is installed"))
     else:
         chars = "".join(texts.values())
-        pua = sum(1 for c in chars if 0xE000 <= ord(c) <= 0xF8FF or c == "�"); r = pua / max(1, len(chars))
+        pua = sum(1 for c in chars if 0xE000 <= ord(c) <= 0xF8FF or ord(c) == 0xFFFD or (ord(c) < 32 and c not in "\n\r\t") or 0x7f <= ord(c) <= 0x9f); r = pua / max(1, len(chars))
         if r > 0.0005: parts.append((round(min(30, 15 + r * 800)), "private-use or unreadable characters", f"{r * 100:.2f}% of characters have no standard meaning; the fonts need a mapping table"))
         fonts = collections.Counter(); sizes = collections.Counter(); spaces = letters = 0; multi = 0; short = 0; small = 0; lines_n = 0; imgs = 0
         for i in idx:

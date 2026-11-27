@@ -141,14 +141,16 @@ def main():
         from . import scan, auto
         sc = scan.scan(a.pdf)
         res = auto.convert(a.pdf, a.epub, a.work, title=a.title, author=a.author, corrections=a.corrections, force_ocr=a.force_ocr)
-        bad = res["lines_lost"] > 0
+        bad = res["lines_lost"] > 0 or res.get("failed_checks", 0) > 0
         print(f"{now()} self-check: every line that was read is in the EPUB: {'NO, ' + str(res['lines_lost']) + ' missing' if bad else 'yes'}")
         if res.get("flags_high", 0) + res.get("flags_check", 0): print(f"{now()} {res['flags_high'] + res['flags_check']} words need a person: open {os.path.join(a.work, 'review.html')}")
         if res["source"] == "text layer":
             advice = "No word-by-word review exists for text PDFs yet: nothing was dropped, but that does not prove the layout is right. Open the EPUB and compare a few pages of each kind with the PDF."
             if res.get("broken_ligature_words", 0) > 20: advice = f"{res['broken_ligature_words']} words look broken. " + advice
         else: advice = sc["advice"]
-        print(f"{now()} RESULT: " + ("FAIL" if bad else "DONE") + f" (difficulty {sc['score']}/100, {sc['band']}). {advice}")
+        verdict = "FAIL" if bad else ("DONE, WITH WARNINGS" if res.get("warned_checks", 0) else "DONE, ALL CHECKS PASSED")
+        tally = f"{res.get('failed_checks', 0)} failed, {res.get('warned_checks', 0)} warnings"
+        print(f"{now()} RESULT: {verdict} ({tally}; difficulty {sc['score']}/100, {sc['band']}). {advice}")
         return 1 if bad else 0
     if a.cmd == "check" and not os.path.exists(a.epub): print(f"{now()} no such file: {a.epub}"); return 2
     return a.fn(a)

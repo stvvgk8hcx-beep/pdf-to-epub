@@ -25,6 +25,17 @@ from . import core, ocr, vote
 from .core import Hyphenator, write_epub, XHEAD, esc
 
 def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+def epubcheck_jar():
+    """Path of epubcheck.jar if Java and the jar are both present, else None."""
+    import shutil
+    jar = os.environ.get("EPUBCHECK_JAR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "epubcheck", "epubcheck.jar")
+    java = shutil.which("java")
+    if not java and os.environ.get("ProgramFiles"):
+        import glob
+        hits = glob.glob(os.path.join(os.environ["ProgramFiles"], "Eclipse Adoptium", "*", "bin", "java.exe"))
+        if hits: os.environ["PATH"] = os.path.dirname(hits[0]) + os.pathsep + os.environ.get("PATH", ""); java = hits[0]
+    return jar if java and os.path.exists(jar) else None
 ROMAN = re.compile(r"^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$", re.I)
 
 # ---------- sources ----------
@@ -40,6 +51,10 @@ def text_layer_lines(page, i, stats=None):
         def flush():
             if cur:
                 t = "".join(core.LIG.get(ch.c, ch.c) for ch in cur)
+                bad = sum(1 for ch in t if ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or 0xE000 <= ord(ch) <= 0xF8FF or ch == "\ufffe")
+                if bad:                                    # glyphs the PDF gives no real character for
+                    t = "".join("\ufffd" if (ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or ch == "\ufffe") else ch for ch in t)
+                    if stats is not None: stats["unmapped_characters"] += bad; stats.setdefault("_unmapped_pages", set()).add(i)
                 it = sum(1 for ch in cur if re.search(r"Ital|Obl", ch.font)) * 2 > len(cur)
                 words.append(dict(t=t, x=min(ch.x0 for ch in cur), y=min(ch.y0 for ch in cur), w=max(ch.x1 for ch in cur) - min(ch.x0 for ch in cur),
                                   h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, agreed=True)); cur.clear()
@@ -172,7 +187,8 @@ def build_blocks(pages, labels, H, report):
     bh = statistics.median(allh) if allh else 10
     widths = sorted(l["x1"] - l["x0"] for lines, dim in pages.values() for l in lines if sum(len(w["t"]) for w in l["words"]) > 20)
     full_width = widths[int(len(widths) * 0.9)] if widths else 1e9
-    chapters = []; cur_ch = None; cur = None; seq = 0
+    chapters = []; cur_ch = None; cur = None; seq = 0; in_contents = False
+    structure_fold = lambda s: re.sub(r"[\W_]", "", s.lower())
     def new_chapter(title):
         nonlocal cur_ch, cur
         cur_ch = dict(title=title, blocks=[], notes=[]); chapters.append(cur_ch); cur = None
@@ -184,9 +200,22 @@ def build_blocks(pages, labels, H, report):
             if cur_ch is None: new_chapter("Front matter")
             b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); cur = None; continue
         W, Hh = dim
+        tops = [structure_fold(" ".join(w["t"] for w in l["words"])) for l in lines[:3]]
+        if any(x in ("contents", "tableofcontents") for x in tops): in_contents = True
+        elif in_contents:
+            ends = sum(1 for l in lines if re.fullmatch(r"\d{1,4}|[ivxlc]{1,7}", l["words"][-1]["t"].lower()))
+            if lines[0]["h"] > 1.3 * bh or ends < 0.3 * len(lines): in_contents = False
+        if in_contents:
+            merged = []                                     # a title and its page number can be separate pieces on one baseline
+            for l in sorted(lines, key=lambda l: (round(l["yb"] / (0.5 * bh)), l["x0"])):
+                if merged and abs(merged[-1]["yb"] - l["yb"]) < 0.5 * bh and l["x0"] >= merged[-1]["x1"]:
+                    m_ = merged[-1]; m_["words"] = m_["words"] + l["words"]; m_["x1"] = l["x1"]
+                else: merged.append(dict(l))
+            lines = merged; report["contents_pages"] += 1
         # footnotes: small type at the foot of the page
         k = len(lines)
-        while k > 0 and lines[k - 1]["h"] <= 0.87 * bh and lines[k - 1]["y"] > 0.55 * Hh: k -= 1
+        mostly_small = sum(1 for l in lines if l["h"] <= 0.87 * bh) > 0.5 * len(lines)     # a notes or index page, not footnotes
+        while not mostly_small and k > 0 and lines[k - 1]["h"] <= 0.87 * bh and lines[k - 1]["y"] > 0.55 * Hh: k -= 1
         foot = lines[k:] if k < len(lines) and k > 0 else []
         if foot: lines = lines[:k]
         xs = collections.Counter(round(l["x0"] / (0.25 * bh)) for l in lines)
@@ -203,7 +232,15 @@ def build_blocks(pages, labels, H, report):
             if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(heading(j, lines[j]) for j in range(k))) else 2
             return 0
         ind = [l["x0"] - Lm for l in lines]; vflag = [False] * len(lines)
-        k = 0
+        hang = sum(1 for x in ind if x < -0.5 * bh) >= 3            # notes and bibliographies: first line out, the rest in
+        if hang: report["hanging_indent_pages"] += 1
+        # a page of numbered entries (notes): each number that follows the last one opens an entry, and short entries are not verse
+        opens = [int(l["words"][0]["t"].rstrip(".")) if re.fullmatch(r"\d{1,3}\.?", l["words"][0]["t"]) and len(l["words"]) > 1 else None for l in lines]
+        nums = [x for x in opens if x is not None]
+        entries = len(nums) >= 3 and sum(1 for a, b in zip(nums, nums[1:]) if b == a + 1) >= 0.6 * (len(nums) - 1)
+        if entries: report["numbered_entry_pages"] += 1
+        if in_contents: hang = False; entries = False
+        k = len(lines) if (hang or entries or in_contents) else 0
         while k < len(lines):
             j = k
             while j + 1 < len(lines) and ind[k] > 0.75 * bh and ind[j + 1] > 0.75 * bh and (abs(ind[j + 1] - ind[k]) < 0.27 * bh or (ind[k] > 1.5 * bh and ind[j + 1] > 1.5 * bh)) and not heading(j + 1, lines[j + 1]) and not heading(k, lines[k]): j += 1
@@ -215,7 +252,7 @@ def build_blocks(pages, labels, H, report):
             k = j + 1
         # verse also shows as a run of lines that stop well short of the right margin (prose only does that on a paragraph's last line)
         short = [(l["x1"] - Lm) < 0.88 * full_width and not heading(k, l) for k, l in enumerate(lines)]
-        k = 0
+        k = len(lines) if (hang or entries or in_contents) else 0
         while k < len(lines):
             if not short[k]: k += 1; continue
             j = k; n_short = 1
@@ -258,18 +295,25 @@ def build_blocks(pages, labels, H, report):
                 if l["x0"] > base + 0.6 * bh and ran_out and cur.lines and not (len(cur.lines[-1]) == 1 and "pb" in cur.lines[-1][0][1]): H.append(cur.lines[-1], line_runs(l))
                 else: cur.lines.append(line_runs(l))
                 continue
-            new = ind[k] > 0.75 * bh or cur is None or cur.kind != "p"
+            new = (ind[k] < -0.5 * bh if hang else ind[k] > 0.75 * bh) or cur is None or cur.kind != "p"
+            if in_contents: new = True                      # one contents entry per line
+            if entries: new = opens[k] is not None or cur is None or cur.kind != "p" or (not hang and ind[k] > 0.75 * bh and opens[k] is None and k > 0 and lines[k - 1]["x1"] < R - 2 * bh)
             if not new and k > 0 and lines[k]["y"] - lines[k - 1]["yb"] > 1.1 * bh and lines[k - 1]["x1"] < R - 2 * bh: new = True     # blank line between paragraphs
             if new:
-                cur = Block("p", "" if ind[k] > 0.75 * bh else "cont"); cur_ch["blocks"].append(cur)
+                cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
             H.append(cur.runs, line_runs(l))
         if not placed and cur_ch is not None:
             b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b)
         if foot:
-            fb = Block("p", "cont")
-            for l in foot: H.append(fb.runs, line_runs(l))
-            cur_ch["notes"].append((lab, fb)); report["footnote_pages"] += 1
+            fb = None
+            for l in foot:                                  # each line that opens with a number starts a new note
+                w0 = l["words"][0]["t"]
+                m = re.fullmatch(r"(\d{1,3})\.?", w0) if (len(l["words"]) > 1) else None
+                if m or fb is None:
+                    fb = Block("p", "cont"); fb.fn = int(m.group(1)) if m else None; cur_ch["notes"].append((lab, fb))
+                H.append(fb.runs, line_runs(l))
+            report["footnote_pages"] += 1
     return chapters, bh
 
 def ell(s):
@@ -287,6 +331,10 @@ def runs_html(runs, ctx):
             o.append(f'<span epub:type="pagebreak" role="doc-pagebreak" id="{ident}" aria-label=" Page {esc(t.strip("[]"))}. "></span>'); ctx["pages"].append((t.strip("[]"), f'{ctx["file"]}#{ident}')); continue
         e = esc(t)
         if "ln" in st: o.append(f' <span class="ln">{e}</span>'); continue
+        link = next((x for x in st if x.startswith("nr:")), None)
+        if link:
+            ident = next((x[3:] for x in st if x.startswith("id:")), None)
+            o.append(f'<a class="nr" epub:type="noteref" role="doc-noteref" href="{link[3:]}"' + (f' id="{ident}"' if ident else "") + f"><sup>{e}</sup></a>"); continue
         if "sup" in st: o.append(f"<sup>{e}</sup>"); continue
         o.append(f"<i>{e}</i>" if "i" in st else e)
     return ell(re.sub(r"</i>( ?)<i>", r"\1", "".join(o)))
@@ -297,6 +345,8 @@ h1 { font-size: 1.45em; text-align: center; margin: 2em 0 1.2em; font-weight: no
 h2 { font-size: 1.15em; text-align: center; margin: 1.6em 0 0.8em; font-weight: normal; }
 p { margin: 0; text-indent: 1.3em; text-align: left; }
 p.cont { text-indent: 0; }
+p.hang { text-indent: -1.4em; margin-left: 1.4em; }
+a.nr { text-decoration: underline; }
 div.verse { margin: 0.8em 0 0.8em 1.6em; }
 p.vl { text-indent: -1.4em; margin-left: 1.4em; }
 div.verse + div.verse { margin-top: 1em; }
@@ -362,6 +412,12 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     for i in sorted(pages):
         for l in pages[i][0]: H.feed(" ".join(w["t"] for w in l["words"]))
     chapters, bh = build_blocks(pages, labels, H, report)
+    from . import structure
+    checks = structure.link_notes(chapters, report) + structure.check_contents(chapters)
+    bad_pages = sorted(report.pop("_unmapped_pages", []))
+    if report["unmapped_characters"]:
+        share = report["unmapped_characters"] / max(1, sum(len(w) for w in kept))
+        checks.append(("fail" if share > 0.002 else "warn", f"characters: {report['unmapped_characters']} characters on {len(bad_pages)} pages have no real character in the PDF (special fonts). Control codes are shown as \ufffd. First pages: {', '.join(str(p + 1) for p in bad_pages[:10])}"))
     # ---------- write ----------
     ctx = dict(pages=[], seen=set(), file=""); docs = []; toc = []; images = {}; cover = None
     if not pages[0][0]:
@@ -381,12 +437,21 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 ident = f' id="h-{c + 1}"' if b.kind == "h1" and not has_h1 else ""; has_h1 = has_h1 or b.kind == "h1"
                 o.append(f"<{tag}{ident}>{runs_html(b.runs, ctx)}</{tag}>")
             else:
-                s = runs_html(b.runs, ctx)
-                if s.strip(): o.append(f'<p{" class=" + chr(34) + b.cls + chr(34) if b.cls else ""}>{s}</p>')
+                s = runs_html(b.runs, ctx); pid = ""
+                if getattr(b, "note", None):
+                    nid, back = b.note; pid = f' id="{nid}"'
+                    s = re.sub(r"^((?:<span[^>]*></span>)?)(\d{1,3})(\.?)", lambda m: f'{m.group(1)}<a href="{back}" role="doc-backlink" aria-label="Note {m.group(2)}, back to text">{m.group(2)}</a>{m.group(3)}' if back else m.group(0), s, count=1)
+                if s.strip(): o.append(f'<p{pid}{" class=" + chr(34) + b.cls + chr(34) if b.cls else ""}>{s}</p>')
         if not has_h1: o.insert(0, f'<h1 id="h-{c + 1}" class="vh">{esc(ch["title"])}</h1>')
         if ch["notes"]:
             o.append(f'<section class="pagenotes" aria-label="Notes printed at the foot of the pages"><h2>Notes</h2>')
-            for lab, fb in ch["notes"]: o.append(f"<p>[page {esc(lab.strip('[]'))}] {runs_html(fb.runs, ctx)}</p>")
+            for lab, fb in ch["notes"]:
+                s = runs_html(fb.runs, ctx); pid = ""
+                if getattr(fb, "note", None):
+                    nid, back = fb.note; pid = f' id="{nid}"'
+                    s = re.sub(r"^(?:<sup>)?(\d{1,3})(?:</sup>)?(\.?)", lambda m: (f'<a href="{back}" role="doc-backlink" aria-label="Note {m.group(1)}, back to text">{m.group(1)}</a>' if back else m.group(1)) + m.group(2), s, count=1)
+                    o.append(f"<p{pid}>{s}</p>")
+                else: o.append(f"<p>[page {esc(lab.strip('[]'))}] {s}</p>")
             o.append("</section>")
         body = "\n".join(o)
         docs.append((fn, ch["title"], XHEAD.format(title=esc(ch["title"]), css="../style.css", lang="en") + f'<body>\n<section epub:type="chapter" role="doc-chapter" aria-labelledby="h-{c + 1}">\n{body}\n</section>\n</body></html>\n'))
@@ -414,6 +479,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     res = dict(when=now(), pdf=os.path.basename(pdf), source="text layer" if use_text else "OCR", pages=n, words=nwords, chapters=len(chapters), furniture_words_removed=len(words_in) - len(kept),
                page_labels_found=len([k for k in labels if k != "_inferred"]), lines_lost=lost, lines_out_of_order=moved, flags_high=pr[1], flags_check=pr[2], flags_info=pr[3], flags_per_1000_words=round((pr[1] + pr[2]) * 1000 / max(1, nwords), 1),
                second_engine=bool(voter and ocr.legacy_dir()), **report, rules=dict(voter.stats) if voter else {})
+    res["checks"] = [list(c) for c in checks]
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if flags:
         from . import review
@@ -424,5 +490,15 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if use_text:
         log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
     if not (title or doc.metadata.get("title")): log(f"{now()} NOTE: the PDF has no title inside it, so the file name was used. Run again with --title and --author to set them.")
+    jar = epubcheck_jar()
+    if jar:
+        import subprocess, shutil
+        r = subprocess.run([shutil.which("java") or "java", "-jar", jar, out], capture_output=True, text=True)
+        line = next((l for l in (r.stdout + r.stderr).splitlines() if l.startswith("Messages:")), "no summary line")
+        checks.append(("ok" if r.returncode == 0 else "fail", f"EPUBCheck: {line.replace('Messages: ', '')}"))
+    else: checks.append(("warn", "EPUBCheck was not run (needs Java and tools/epubcheck/epubcheck.jar), so the file is not validated"))
+    res["checks"] = [list(c) for c in checks]; res["failed_checks"] = sum(1 for c in checks if c[0] == "fail"); res["warned_checks"] = sum(1 for c in checks if c[0] == "warn")
+    json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
+    for lvl, text in checks: log(f"{now()} {dict(ok='CHECK OK  ', warn='CHECK WARN', fail='CHECK FAIL')[lvl]} {text}")
     log(f"{now()} wrote {out}: {len(chapters)} parts, {nwords} words, lines lost {lost}, review items {pr[1] + pr[2]} ({res['flags_per_1000_words']} per 1000 words)")
     return res

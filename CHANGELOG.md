@@ -2,6 +2,39 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.3.0 (2026-11-26)
+
+The tool now judges its own work. Before this it said DONE on anything that did not crash.
+
+Self-checks, printed as CHECK OK, CHECK WARN or CHECK FAIL on every run
+- Contents. Every entry on the book's own contents page must match a heading that was found, on the page the book gives.
+- Notes. Raised numbers in the text are counted against the numbered notes, run by run.
+- Characters. Characters the PDF gives no real meaning for (special fonts) are counted and their pages listed.
+- EPUBCheck runs inside the conversion. A book that fails it now ends in FAIL.
+- The result line is one of: ALL CHECKS PASSED, WITH WARNINGS, FAIL.
+
+New
+- Notes are linked both ways. Notes at the foot of pages and notes in a section at the back are both handled. Numbering that restarts per chapter is matched by counting.
+- Notes and bibliographies set with hanging indents keep one entry per paragraph.
+- Pages of numbered notes are no longer mistaken for verse.
+- Small type is only treated as footnotes on pages that are mostly ordinary type.
+- Contents pages are read line by line, with a title and its page number joined when the PDF stores them apart.
+- Control characters from broken fonts no longer make an invalid EPUB. They are shown as a marker and counted.
+- 14 tests.
+
+Measured on five books (two of them never seen before this version)
+- Verse and essays, text PDF: all checks pass. 487 of 502 raised numbers linked, 7 of 7 note runs exact. Contents 21 of 21.
+- Philosophy sourcebook, text PDF, first run: 108 of 118 footnote numbers linked, 16 of 16 runs. Valid EPUB. Two warnings: contents page not readable, 243 characters with no meaning on 23 pages.
+- Verse with endnotes: all checks pass. 272 of 291 linked. Benchmark 95.97% (was 83.40%).
+- Special fonts: the tool now fails this book itself (15,313 characters with no meaning). Correct. It needs its profile. Benchmark 95.76% (was 95.77%).
+- Scan: 99.60%, unchanged.
+
+Not done yet
+- Contents pages could not be read in three of the five books.
+- Raised numbers that are not notes are left as they are.
+- Two-column pages.
+- A second reading of text PDFs (OCR of the page picture) to catch wrong words. Planned next.
+
 ## 0.2.2 (2026-11-26)
 
 Second look at the same new book. The words were right after 0.2.1. The structure was not.
