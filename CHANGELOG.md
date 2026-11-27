@@ -2,6 +2,61 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.5.0 (2026-11-26)
+
+Structure. Pictures, tables, lists and front matter. Plus the two things 0.4.0 left open.
+
+Pictures
+- Each picture in a text PDF is placed in the book as a figure. A caption ("Figure 3", "Fig. 3", "Plate 2") is tied to the nearest picture.
+- Descriptions are never made up. A run writes `pictures.csv` and a `pictures` folder in the work folder. Type a description beside each picture and run again.
+- Until every picture has one, the tool warns, and the EPUB no longer claims to have alternative text.
+- The book's own figure numbers are counted. A gap means a picture or a caption was missed.
+- A caption with no picture (a drawing made of lines) is reported with its page.
+
+Tables
+- Rows whose cells sit in the same columns become a real table. Empty cells and cells that run on to a second line are handled.
+- Header cells are marked when the header row can be told: a rule under it, bold or italic type, capitals, or words above columns of numbers.
+- Lining up is not enough to be a table. It also needs ruled lines, a header in different type, or a column of numbers.
+- When it is not sure, it does not guess. The text stays, read across row by row, and the pages are listed.
+- A table with no header row, or one that looks cut short, is reported.
+
+Lists
+- Bulleted and numbered lists are real lists. Bullets need two items. Numbers need three, counting up from 1.
+- A list carries on over a page break. Pages of numbered notes are left alone so their links still work.
+
+Front matter
+- The title page, copyright page and dedication are recognised and added to the landmarks.
+- So are the preface, notes, bibliography, glossary, index and the like, from their titles.
+- "Start of text" now points past the title, copyright and contents pages.
+
+Checks
+- Difficulty score. Characters with no meaning are counted over the whole book, with the same test the converter uses. A book the converter will fail is now rated hard.
+- Second reading of more pages: `--verify-pages 40`, or `--verify-pages all` for the whole book. Several pages are read at once. Every page's result is in `report.json`.
+- Pages to look at first. `report.json` and `pages-to-check.csv` list each page that needs a look, with the reasons.
+- Running heads of short chapters. A head seen only once or twice was left in the text. It is now known by its place on the page and its page number.
+- 50 tests: 20 basic, 30 on made-up books. One new made-up book has lists, tables, pictures, captions and front matter. Another has broken font characters.
+
+The new made-up book found two real faults on its first run: running heads of short chapters left in the text, and the page number in a running head taken for a line number. Both were in real books too.
+
+Measured, before and after, on the same machine
+- Verse with endnotes: 98.16%, unchanged. 2 pictures placed.
+- Special fonts: 95.73% to 95.93%. 40 pictures placed, 37 with their captions (figures 3 to 39; the tool reports that figure 2 has no caption found). 6 tables. One list of 39 items. Contents 90 to 91 of 94 matched. Difficulty 31 to 56.
+- Scan: 99.59%, unchanged. (0.4.0 gave 99.60% on another machine.)
+- Verse and essays: one warning now, 2 pages where two short passages are set side by side. One running head removed that was missed before. Two-column pages and verse lines unchanged (20 pages, 3,623 lines).
+- Philosophy sourcebook: 3 tables, 4 pages kept as text and listed. Four running heads removed that were missed before. Difficulty 13 to 26.
+- Whole-book second reading, 316 pages: 294 pages read in about 70 seconds. 98% agree. No page under 85%.
+- EPUBCheck: 0 messages on all five books and on the made-up ones.
+- Every page of four books was compared with the 0.4.0 output. Reading order changed only on pages with a table, a picture caption or an index set in rows.
+
+One fault I caused and caught while doing this: rows marked "maybe a table" stopped one two-column page being read down its columns. The page-by-page compare caught it. The first fix for it took 0.16 off the special-fonts benchmark, which the benchmark caught. Both are fixed and both numbers are back.
+
+Not done yet
+- Pictures on scanned pages. Drawings made of lines are reported, not placed.
+- A long table broken by sub-headings comes out in pieces, with a warning. Cells that span columns, row headers and tables on scans are not handled.
+- Lists inside lists, and lists whose text wraps back to the margin.
+- Ace was not run on this version.
+- The difficulty score is still tuned on few books.
+
 ## 0.4.0 (2026-11-26)
 
 Robustness. Methods looked up first, then built and measured.

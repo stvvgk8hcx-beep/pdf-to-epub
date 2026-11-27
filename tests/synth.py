@@ -249,6 +249,7 @@ def features_book(path, starts=None):
     for p in range(2): b.para(marker=f"d{p + 3:02d}")
     b.picture(None)
     b.para(marker="d05")
+    b.picture("Fig. 2 More coloured blocks", w=160, h=80); b.para(marker="d08"); b.truth["markers"].remove("d08"); b.truth["markers"].insert(b.truth["markers"].index("d05") + 1, "d08")
     b.new_page(); b.para(marker="d06"); b.drawing("Figure 3. A box with a line across it"); b.para(marker="d07")
     return b.save(path)
 

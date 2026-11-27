@@ -18,12 +18,15 @@ How each step is judged: `bench` against hand-checked EPUBs. A change that lower
 - Try a Latin-script Tesseract model for accents. Measure before keeping.
 - Third reading for words on the review list only (docTR or PaddleOCR, both Apache-2.0). Majority vote.
 - Deskew and clean pages before OCR. Detect and skip pencil marks and page shadows.
-- Per-page risk score in the report, not just one number for the book.
+- Per-page risk score for scans. (Text PDFs have a list of pages to check since 0.5.)
 
-## 0.5 Structure
-- Tables, lists, pictures with captions, two-column pages.
-- Table of contents page matched to the headings found, as a self-check.
-- Front matter recognised (title, copyright, dedication).
+## 0.5 Done: tables, lists, pictures with captions, front matter. See CHANGELOG.md.
+
+## 0.5.x Structure, what is left
+- Pictures on scanned pages. Drawings made of lines (now only reported).
+- Tables: join the pieces of a long table, row headers, cells that span columns, tables on scans.
+- Lists inside lists. Lists whose text wraps back to the margin.
+- Review report for text PDFs, with a picture of each page on the list of pages to check.
 
 ## 0.6 Trust
 - Run on Windows. Installer script that prints what it found and what is missing.

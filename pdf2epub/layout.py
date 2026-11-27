@@ -131,6 +131,7 @@ def cells_of(l, gap):
         if b["x"] - (a["x"] + a["w"]) > gap: cells.append([b])
         else: cells[-1].append(b)
     if not any(ch.isalnum() for w in ws for ch in w["t"]): return [ws]      # a row of dots or dashes is a rule or a gap in the text, not cells
+    if any(all(ch in "\u00b7.\u2026\u2025" for w in c for ch in w["t"]) for c in cells): return [ws]      # a lone dot set apart marks a gap in the text; it is not a cell
     return cells
 
 def rules(page):

@@ -321,15 +321,21 @@ def build_blocks(pages, labels, H, report, extras=None, front=None):
         lab = labels.get(i) or ("" if labels.get("_inferred") else f"[{seq}]")
         pbrun = [lab, frozenset({"pb"})]; placed = not lab
         ex = sorted(extras.get(i, []), key=lambda e: e[0])          # pictures and tables on this page, by height on the page
-        def emit(upto, after_text):
-            nonlocal cur
+        def emit(upto, after_text, end=False, fresh=False):
+            nonlocal cur, placed
+            if not placed and not end:
+                # a picture at the top of a page. If the page goes on with a paragraph from the page before, wait for its first line, so the page
+                # marker lands in that paragraph and the picture follows it. If the page opens with a new paragraph: marker, picture, paragraph.
+                if not (fresh and ex and ex[0][0] <= upto): return
+                if cur_ch is None: new_chapter("Front matter")
+                b0 = Block("p", "cont"); b0.runs.append(list(pbrun)); cur_ch["blocks"].append(b0); placed = True; cur = None
             while ex and ex[0][0] <= upto:
                 if cur_ch is None: new_chapter("Front matter")
                 b = ex.pop(0)[1]; cur_ch["blocks"].append(b)
                 if b.kind == "table" and after_text: cur = None      # a table in the run of the text ends the paragraph above it
         if not lines:
             if cur_ch is None: new_chapter("Front matter")
-            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); emit(9e9, False); cur = None; continue
+            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); emit(9e9, False, True); cur = None; continue
         W, Hh = dim
         kind = front.get(i)
         if kind in ("copyright-page", "dedication"): new_chapter(dict(dedication="Dedication").get(kind, "Copyright"), kind); leaving = False
@@ -408,8 +414,11 @@ def build_blocks(pages, labels, H, report, extras=None, front=None):
         carry = None
         if leaving and not (heading(0, lines[0]) == 1 and not vflag[0] and not role[0]): new_chapter("Front matter")
         leaving = False
+        goes_on = cur is not None and cur.kind == "p" and not role[0] and not vflag[0] and not heading(0, lines[0]) and not in_contents and not entries \
+                  and not (ind[0] < -0.5 * bh if hang else ind[0] > 0.75 * bh)
+        fresh0 = not goes_on and heading(0, lines[0]) != 1      # a chapter title comes first: its picture belongs under it, not at the end of the chapter before
         for k, l in enumerate(lines):
-            emit(l["y"], k > 0)
+            emit(l["y"], k > 0, fresh=(k == 0 and fresh0))
             if role[k]:
                 if cur_ch is None: new_chapter("Front matter")
                 if role[k][0] == "s":
@@ -459,9 +468,9 @@ def build_blocks(pages, labels, H, report, extras=None, front=None):
                 cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
             H.append(cur.runs, line_runs(l))
-        emit(9e9, True)
         if not placed and cur_ch is not None:
             b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b)
+        emit(9e9, True, True)
         if foot:
             fb = None
             for l in foot:                                  # each line that opens with a number starts a new note
@@ -634,7 +643,11 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     lifted = []                                               # lines taken out of the text as captions and tables: the self-check still looks for them
     extras = collections.defaultdict(list); images = {}; pics = []; risk = collections.defaultdict(list); checks = []
     if use_text:
-        lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []
+        lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []; fig_nums = set()
+        def note_numbers(ls):                                  # the numbers the book gives its own figures: "Fig. 7" -> 7
+            for l in ls:
+                m = layout.CAPTION.match(layout.text(l))
+                if m and m.group(1).lower().startswith("fig") and m.group(2).isdigit(): fig_nums.add(int(m.group(2)))
         use = layout.picture_counts(doc); skip = contents_pages(pages, body_h)
         said = layout.read_descriptions(pictures or os.path.join(work, "pictures.csv"))
         def as_runs(ls):
@@ -652,7 +665,10 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                     b = Block("figure"); b.page = i; b.img = (f"p{i + 1:04d}-{n_ + 1}.jpg", pw, ph); b.caption = as_runs([lines[k] for k in caps.get(n_, [])]); b.alt = said.get(b.img[0], "")
                     images[b.img[0]] = data; extras[i].append((r["y0"], b)); gone.update(caps.get(n_, [])); pics.append(b)
                 if lone: lone_captions.append(i)
-            elif lines and layout.match_captions(lines, [], body_h)[1]: lone_captions.append(i)
+                note_numbers([lines[k] for k in list(lone) + [c[0] for c in caps.values()]])
+            elif lines:
+                lone = layout.match_captions(lines, [], body_h)[1]
+                if lone: lone_captions.append(i); note_numbers([lines[k] for k in lone])
             rest = [l for k, l in enumerate(lines) if k not in gone]
             tabs, unsure = layout.find_tables(doc[i], rest, body_h, skip=i in skip)
             gone = set()
@@ -661,6 +677,15 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 extras[i].append((t["y"], b)); gone.update(t["used"]); gone.update(t["caption"]); report["tables"] += 1; table_pages.append(i)
                 if not t["header"]: headless.append(i)
                 if t["partial"]: cut_short.append(i)
+            if unsure:                                         # where the page is plainly two columns of text, these rows are part of the columns, as before
+                left = [l for k, l in enumerate(rest) if k not in gone]; trial = {id(l) for l in split_columns(left, body_h)}
+                in_runs = {id(rest[k]) for run in unsure for k in run}
+                if sum(1 for l in left if id(l) not in trial and id(l) not in in_runs) >= 3:      # the columns go on beyond these rows
+                    def prose(run):                            # both halves of nearly every row are a line of text: not a term and its meaning, not an entry and its reference number
+                        halves = [layout.cells_of(rest[k], 1.2 * body_h) for k in run]
+                        if any(sum(1 for c in halves if len(c) == 2 and any(ch.isdigit() for w in c[m] for ch in w["t"])) >= 0.6 * len(halves) for m in (0, 1)): return False
+                        return sum(1 for c in halves if len(c) == 2 and min(len(c[0]), len(c[1])) >= 3) >= 0.75 * len(halves)
+                    unsure = [run for run in unsure if all(id(rest[k]) in trial for k in run) or not prose(run)]
             if unsure: unsure_pages.append(i); report["pages_with_text_in_columns_left_as_text"] += 1
             for run in unsure:                                 # read these across, row by row: if it is a table, reading down the columns would pull every row apart
                 for k in run: rest[k]["rowwise"] = True
@@ -691,6 +716,9 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
         if lone_captions:
             checks.append(("warn", f"pictures: captions with no picture that could be found on {n_of(len(lone_captions), 'page')} (a drawing made of lines, or a picture this tool cannot see). PDF pages {show(lone_captions)}"))
             for q in lone_captions: risk[q].append("caption with no picture")
+        gaps_ = [k for k in range(1, max(fig_nums) + 1) if k not in fig_nums] if len(fig_nums) >= 3 else []
+        if gaps_: checks.append(("warn", f"pictures: the book numbers its figures up to {max(fig_nums)}, but no caption was found for figure {', '.join(str(k) for k in gaps_[:12])}{' and more' if len(gaps_) > 12 else ''}. A picture or its caption may be missing from the EPUB"))
+        elif len(fig_nums) >= 3: checks.append(("ok", f"pictures: figures 1 to {max(fig_nums)} each have their caption"))
         for i in sorted(pages):
             out_, seg = [], []
             for l in pages[i][0] + [None]:                     # columns are looked for in the stretches between rows that are kept whole

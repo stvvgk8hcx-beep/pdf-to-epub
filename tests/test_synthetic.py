@@ -158,6 +158,14 @@ def test_features_pictures_are_placed_with_their_captions():
         assert (strip(cap.group(1)) if cap else None) == w["caption"], (cap, w["caption"])
     assert b.count("Figure 1.") == 1, "the caption is in the figure and also in the running text"
 
+def test_features_each_picture_comes_after_the_marker_of_its_own_page():
+    r = convert("features"); b = " ".join(r["bodies"][f] for f, t in r["toc"]); want = [p for p in r["truth"]["pictures"]]
+    first_numbered = r["truth"]["pages"].index("1")           # PDF pages before this one carry no number
+    got = []
+    for m in re.finditer(r"<figure", b):
+        marks = re.findall(r'aria-label=" Page ([^.]*)\.', b[:m.start()]); got.append(marks[-1] if marks else None)
+    assert got == [str(p["page"] - first_numbered) for p in want], (got, [p["page"] for p in want])
+
 def test_features_pictures_without_a_description_are_reported_not_invented():
     r = convert("features"); c = check_of(r, "pictures:")
     assert c and c[0][0] == "warn" and "no description" in c[0][1], c
@@ -186,6 +194,10 @@ def test_features_a_caption_with_no_picture_is_reported():
     r = convert("features"); c = check_of(r, "pictures: captions with no picture")
     assert c and c[0][0] == "warn" and str(r["truth"]["lone_captions"][0]) in c[0][1], c
     assert r["text"].count("Figure 3.") == 1                  # and its words are still in the book
+
+def test_features_figure_numbers_are_counted():
+    r = convert("features"); c = check_of(r, "pictures: figures 1 to 3")
+    assert c and c[0][0] == "ok", r["res"]["checks"]          # Figure 1, Fig. 2 and the caption of the drawing, Figure 3
 
 def test_features_front_matter_is_recognised_with_landmarks():
     r = convert("features"); lm = r["nav"].split('id="landmarks"')[1]

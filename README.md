@@ -11,6 +11,9 @@ I made it because PDFs are hard to read on a phone and with assistive tech.
 - It checks its own work: contents page against headings, notes against note numbers, a second reading of sample pages, and EPUBCheck.
 - It ends with ALL CHECKS PASSED, WITH WARNINGS, or FAIL.
 - Notes are linked both ways. Two-column pages are read in order.
+- Pictures are placed with their captions. Tables and lists come out as real tables and lists. When it cannot tell if something is a table, it keeps the text and tells you the page.
+- The title page, copyright page and dedication are marked for navigation.
+- It lists the pages to look at first, with the reason for each.
 - No AI runs when you use it.
 
 ## What it does not do
@@ -63,7 +66,18 @@ Open `work/review.html`. If a word is wrong, add it to `work/corrections.csv` an
 python -m pdf2epub auto book.pdf book.epub --work work --corrections work/corrections.csv
 ```
 
-Two books have hand-made profiles that do more (linked notes, tables, alt text):
+Pictures need a description for readers who cannot see them. The tool does not make these up. It writes `work/pictures.csv` and puts the pictures in `work/pictures`. Type a description beside each one and run again. Until you do, it warns you.
+
+The second reading checks 8 pages by default. For more, or the whole book:
+
+```
+python -m pdf2epub auto book.pdf book.epub --work work --verify-pages 40
+python -m pdf2epub auto book.pdf book.epub --work work --verify-pages all
+```
+
+`work/pages-to-check.csv` lists the pages that need a look and why.
+
+Two books have hand-made profiles that do more for those books (font tables, alt text):
 
 ```
 python -m pdf2epub profiles
