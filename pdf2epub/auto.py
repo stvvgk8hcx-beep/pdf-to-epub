@@ -21,7 +21,7 @@ footnotes -> write the EPUB -> check that every word that came in went out -> wr
 """
 import os, re, sys, csv, json, html, uuid, base64, io, datetime, statistics, collections
 import pymupdf
-from . import core, ocr, vote, layout
+from . import core, ocr, vote, layout, fontmap
 from .core import Hyphenator, write_epub, XHEAD, esc
 
 def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -57,7 +57,9 @@ def text_layer_lines(page, i, stats=None):
         words = []; cur = []; cs = ln.chars
         def flush():
             if cur:
-                t = "".join(core.LIG.get(ch.c, ch.c) for ch in cur)
+                known = [fontmap.fix(ch.c, ch.font) for ch in cur]          # expert fonts: old-style digits and small capitals have a published table
+                t = "".join(k[0] if k else core.LIG.get(ch.c, ch.c) for k, ch in zip(known, cur))
+                if any(known) and stats is not None: stats["characters_given_real_letters"] += sum(1 for k in known if k); stats.setdefault("_mapped_pages", set()).add(i)
                 bad = sum(1 for ch in t if core.is_unmapped(ch))
                 if bad:                                    # glyphs the PDF gives no real character for
                     t = "".join("\ufffd" if core.is_control(ch) else ch for ch in t)
@@ -65,7 +67,10 @@ def text_layer_lines(page, i, stats=None):
                 it = sum(1 for ch in cur if re.search(r"Ital|Obl", ch.font)) * 2 > len(cur)
                 bold = sum(1 for ch in cur if re.search(r"Bold|Black|Heavy|Semi|Demi", ch.font)) * 2 > len(cur)
                 words.append(dict(t=t, x=min(ch.x0 for ch in cur), y=min(ch.y0 for ch in cur), w=max(ch.x1 for ch in cur) - min(ch.x0 for ch in cur),
-                                  h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, bold=bold, agreed=True)); cur.clear()
+                                  h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, bold=bold, agreed=True))
+                if any(k and k[1] == "sc" for k in known): words[-1]["sc"] = True
+                if any(known): words[-1]["mapped"] = True
+                cur.clear()
         is_sup = lambda ch: ch.c.isdigit() and ch.size <= 0.72 * ln.size      # a raised note number
         def close():
             was = bool(cur) and is_sup(cur[-1]); flush()
@@ -73,6 +78,7 @@ def text_layer_lines(page, i, stats=None):
         for k, c in enumerate(cs):
             if c.c.strip():
                 if cur and c.x0 - cur[-1].x1 > 0.9 * cur[-1].size and not is_sup(c): close()      # far apart: separate words (page numbers, columns)
+                if cur and c.c.isalnum() and c.font != cur[-1].font and (fontmap.fix(cur[-1].c, cur[-1].font) or ("", ""))[0].isdigit(): close()   # a number in the figures font, then text in another font: a line number set against the first word
                 if cur and is_sup(c) != is_sup(cur[-1]):
                     close()
                     if is_sup(c) and words: words[-1]["glue"] = True          # the number follows this word with no space
@@ -161,6 +167,8 @@ def strip_furniture(pages):
             for tok in (toks[:1] + toks[-1:]):                  # a page number sits at one end of the line
                 if tok.isdigit() and len(tok) <= 4: return tok
             if len(toks) == 1 and ROMAN.match(toks[0]): return toks[0].lower()
+            for tok in (toks[:1] + toks[-1:]):                  # a roman page number beside a running head
+                if len(toks) > 1 and ROMAN.match(tok) and (tok.islower() or len(tok) >= 2) and core_roman_val(tok) <= 150: return tok.lower()      # front matter does not run to page mix or dc
             return None
         lines[:] = [l for l in lines if not re.fullmatch(r"\W*this page (is )?intentionally (left )?blank\W*", " ".join(w["t"] for w in l["words"]), re.I)]
         if not lines: continue
@@ -227,6 +235,7 @@ def line_runs(l):
     for w in l["words"]:
         if runs and not (w.get("sup") and prev is not None and prev.get("glue")): runs.append([" ", frozenset()])
         st = {"i"} if w.get("italic") else set()
+        if w.get("sc"): st.add("sc")
         if w.get("sup"): st = {"sup"}
         runs.append([w["t"], frozenset(st)]); prev = w
     if l.get("lineno"): runs.append([l["lineno"], frozenset({"ln"})])
@@ -502,8 +511,9 @@ def runs_html(runs, ctx):
             ident = next((x[3:] for x in st if x.startswith("id:")), None)
             o.append(f'<a class="nr" epub:type="noteref" role="doc-noteref" href="{link[3:]}"' + (f' id="{ident}"' if ident else "") + f"><sup>{e}</sup></a>"); continue
         if "sup" in st: o.append(f"<sup>{e}</sup>"); continue
+        if "sc" in st: e = f'<span class="sc">{e}</span>'
         o.append(f"<i>{e}</i>" if "i" in st else e)
-    return ell(re.sub(r"</i>( ?)<i>", r"\1", "".join(o)))
+    return ell(re.sub(r'</span>( ?)<span class="sc">', r"\1", re.sub(r"</i>( ?)<i>", r"\1", "".join(o))))
 
 CSS = """@namespace epub "http://www.idpf.org/2007/ops";
 body { margin: 0 5%; line-height: 1.5; text-align: left; -webkit-hyphens: manual; hyphens: manual; }
@@ -521,6 +531,7 @@ span.ln { float: right; font-size: 0.75em; opacity: 0.75; text-indent: 0; paddin
 section.pagenotes { font-size: 0.9em; margin-top: 2em; border-top: 1px solid; }
 section.pagenotes p { text-indent: 0; margin-top: 0.4em; }
 figure { margin: 1em 0; text-align: center; } figure img { max-width: 100%; }
+span.sc { font-size: 0.82em; letter-spacing: 0.04em; }
 figcaption { font-size: 0.9em; margin-top: 0.4em; text-align: left; }
 ul, ol { margin: 0.6em 0; padding-left: 1.6em; } li { margin: 0.2em 0; }
 ol.printed { list-style: none; padding-left: 0; } ol.printed li { text-indent: -1.6em; margin-left: 1.6em; }
@@ -734,7 +745,9 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread)
         if c2: checks.append(c2)
     if report["pages_that_could_not_be_read"]: checks.append(("warn", f"pages: {report['pages_that_could_not_be_read']} pages could not be read and are missing from the EPUB"))
-    unmapped = report.pop("_unmapped_pages", {}); bad_pages = sorted(unmapped)
+    unmapped = report.pop("_unmapped_pages", {}); bad_pages = sorted(unmapped); mapped_pages = report.pop("_mapped_pages", set())
+    if report["characters_given_real_letters"]:
+        checks.append(("ok", f"fonts: {report['characters_given_real_letters']} old-style digits and small capitals on {len(mapped_pages)} pages were given their real letters, from the published table for expert fonts"))
     for q in bad_pages: risk[q].append(f"{unmapped[q]} characters with no meaning")
     for q, r_ in reread.items():
         if r_ < 0.85: risk[q].append(f"second reading agrees on only {r_ * 100:.0f}% of words")
