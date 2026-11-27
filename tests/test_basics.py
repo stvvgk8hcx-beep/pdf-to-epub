@@ -93,6 +93,67 @@ def test_note_numbers_are_grouped_into_runs_and_strays_ignored():
     groups, strays = sequences([1, 1, 2, 3, 4, 5, 1, 1, 6, 7, 8, 2, 9, 10, 1, 2, 3, 4])
     assert [len(g) for g in groups] == [11, 4] and strays == 3
 
+# ---- 0.5: lists, tables, captions, front matter (made-up words only) ----
+def LN(text, x, y, h=10, gap=None):
+    """A line of words laid out left to right from x. A word that starts with '|' opens the next column, gap further right."""
+    ws = []; cx = x; col = 0
+    for t in text.split():
+        if t.startswith("|"): col += 1; cx = x + col * (gap or 100); t = t[1:]
+        ws.append(dict(t=t, x=cx, y=y, w=5 * len(t), h=h)); cx += 5 * len(t) + 3
+    return dict(words=ws, x0=ws[0]["x"], x1=ws[-1]["x"] + ws[-1]["w"], y=y, yb=y + 8, h=h, page=0, lineno=None)
+
+def test_unmapped_characters_are_counted_the_same_everywhere():
+    from pdf2epub.core import is_unmapped, is_control
+    assert [is_unmapped(c) for c in "a\x01\ue000\ufffd \n\x1f"] == [False, True, True, True, False, False, False]
+    assert is_control("\x01") and not is_control("\ue000")
+
+def test_bullets_need_two_items_and_numbers_three_from_one():
+    from pdf2epub.auto import find_lists
+    no_heads = lambda k: False
+    two = [LN("\u2022 garden river", 50, 100), LN("\u2022 modern house", 50, 114), LN("the old river is in the garden today", 36, 128)]
+    assert [r[0] if r else None for r in find_lists(two, 10, no_heads)] == ["s", "s", None]
+    one = [LN("\u2022 garden river", 50, 100), LN("the old river is in the garden today", 36, 114)]
+    assert find_lists(one, 10, no_heads) == [None, None]
+    nums = [LN("1. garden", 50, 100), LN("2. river", 50, 114), LN("3. house", 50, 128)]
+    assert [r[2] for r in find_lists(nums, 10, no_heads)] == ["ol", "ol", "ol"]
+    assert find_lists(nums[:2], 10, no_heads) == [None, None]                       # two numbers are not yet a list
+    late = [LN("4. garden", 50, 100), LN("5. river", 50, 114), LN("6. house", 50, 128)]
+    assert find_lists(late, 10, no_heads) == [None, None, None]                     # a count that does not start at 1
+    assert all(find_lists(late, 10, no_heads, carry=("ol", 3)))                     # unless it carries on the list from the page before
+
+def test_list_item_takes_the_lines_hung_under_its_text():
+    from pdf2epub.auto import find_lists
+    lines = [LN("\u2022 garden river modern", 50, 100), LN("house is old", 58, 114), LN("\u2022 the river", 50, 128), LN("in a garden the house is old", 36, 142)]
+    assert [r[0] if r else None for r in find_lists(lines, 10, lambda k: False)] == ["s", "c", "s", None]
+
+def test_table_needs_more_than_alignment():
+    from pdf2epub import layout
+    class NoRules:                                            # a page with nothing drawn on it
+        def get_drawings(self): return []
+    rows = ["garden |river |house", "modern |12 |340", "old |7 |19", "river |88 |5", "house |41 |600"]
+    lines = [LN(t, 40, 100 + 14 * k, gap=100) for k, t in enumerate(rows)]
+    tabs, unsure = layout.find_tables(NoRules(), lines + [LN("the old river is in the garden today and the house is modern", 40, 190), LN("a garden is in the modern house", 40, 204), LN("The river is old.", 40, 218)], 10)
+    assert len(tabs) == 1 and tabs[0]["cols"] == 3 and len(tabs[0]["rows"]) == 5 and tabs[0]["header"] and not unsure
+    words = ["garden |river", "modern |house", "old |river", "river |garden", "house |old"]
+    tabs, unsure = layout.find_tables(NoRules(), [LN(t, 40, 100 + 14 * k, gap=100) for k, t in enumerate(words)], 10)
+    assert not tabs and len(unsure) == 1                      # two columns of words: maybe a table, so it is reported, not built
+    dots = [LN(". |.", 40, 100 + 14 * k, gap=100) for k in range(5)]
+    assert layout.find_tables(NoRules(), dots, 10) == ([], [])
+
+def test_caption_pattern():
+    from pdf2epub.layout import CAPTION
+    for t in ("Figure 3. A garden", "Fig. 12 The river", "FIGURE 2", "Plate IV", "Table 1. Houses", "Map 2"): assert CAPTION.match(t), t
+    for t in ("Figures of speech", "Platefuls of garden", "Table manners", "The figure 3"): assert not CAPTION.match(t), t
+
+def test_front_matter_pages_are_recognised():
+    from pdf2epub.structure import front_matter, part_kind
+    pg = lambda *ts: ([LN(t, 40, 100 + 14 * k) for k, t in enumerate(ts)], (400, 600))
+    pages = {0: pg("A GARDEN BOOK"), 1: pg("Copyright \u00a9 2026 Nobody", "All rights reserved.", "ISBN 000-0"), 2: pg("For the old river"), 3: pg("The garden is old and the river is modern.")}
+    assert front_matter(pages, title_page=0) == {0: "titlepage", 1: "copyright-page", 2: "dedication"}
+    assert front_matter({0: pg("The garden is old."), 1: pg("To the river the house is modern and old and in a garden, " * 3)}) == {}
+    assert part_kind(dict(title="Bibliography"))[:2] == ("bibliography", "doc-bibliography") and part_kind(dict(title="Notes to the Garden"))[0] == "endnotes"
+    assert part_kind(dict(title="The Garden"))[:2] == ("chapter", "doc-chapter") and part_kind(dict(title="Anything", type="copyright-page"))[0] == "copyright-page"
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

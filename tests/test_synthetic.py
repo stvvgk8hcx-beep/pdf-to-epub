@@ -27,13 +27,14 @@ def convert(name):
         d = tempfile.mkdtemp(prefix="pdf2epub-test-"); pdf = os.path.join(d, name + ".pdf")
         truth = getattr(synth, name + "_book")(pdf); out = os.path.join(d, name + ".epub")
         res = auto.convert(pdf, out, os.path.join(d, "work"), log=lambda *a: None, verify=(name == "simple"))
+        names = z_names = zipfile.ZipFile(out).namelist()
         z = zipfile.ZipFile(out); nav = z.read("OEBPS/nav.xhtml").decode()
         toc = re.findall(r'<a href="text/([^"]+)">([^<]*)</a>', nav.split('id="toc"')[1].split("</nav>")[0])
         pages = re.findall(r'#pg[^"]*">([^<]*)<', nav.split('id="page-list"')[1])
         bodies = {f: z.read("OEBPS/text/" + f).decode().split("<body", 1)[1] for f, t in toc}
         text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", b)) for b in bodies.values())
         opf = z.read("OEBPS/content.opf").decode()
-        _cache[name] = dict(truth=truth, res=res, title=re.search(r"<dc:title[^>]*>([^<]*)", opf).group(1), author=re.search(r"<dc:creator[^>]*>([^<]*)", opf).group(1), toc=toc, pages=pages, bodies=bodies, text=text)
+        _cache[name] = dict(truth=truth, res=res, pdf=pdf, out=out, work=os.path.join(d, "work"), nav=nav, opf=opf, names=names, title=re.search(r"<dc:title[^>]*>([^<]*)", opf).group(1), author=re.search(r"<dc:creator[^>]*>([^<]*)", opf).group(1), toc=toc, pages=pages, bodies=bodies, text=text)
     return _cache[name]
 
 def test_simple_chapters_are_found_with_their_titles():
@@ -100,7 +101,131 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "broken_font"): assert convert(name)["res"]["lines_lost"] == 0
+
+def strip(x): return html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
+def check_of(r, start): return [x for x in r["res"]["checks"] if x[1].startswith(start)]
+
+def test_features_paragraphs_and_list_items_are_whole_and_in_order():
+    r = convert("features"); found = re.findall(r"\b(?:[abcdn]\d{2}|w\d[ab])\b", r["text"])
+    assert found == r["truth"]["markers"], (found, r["truth"]["markers"])
+
+def test_features_running_heads_of_short_chapters_are_not_in_the_text():
+    r = convert("features")                                   # each chapter is two or three pages, so a head is seen once or twice only
+    for f, b in r["bodies"].items():
+        if ">Contents</h1>" in b: continue
+        for p in re.findall(r"<p[^>]*>(.*?)</p>", b, re.S):
+            assert not re.search(r"(Lists|Tables|Pictures) of Things", strip(p)), strip(p)
+    assert r["pages"] == [p for p in r["truth"]["pages"] if p], r["pages"]
+
+def test_features_bulleted_list_is_a_real_list():
+    r = convert("features"); b = " ".join(r["bodies"].values()); uls = re.findall(r"<ul>(.*?)</ul>", b, re.S)
+    assert len(uls) == 1, len(uls)
+    items = [strip(x) for x in re.findall(r"<li>(.*?)</li>", uls[0], re.S)]
+    assert [i[:3] for i in items] == ["b01", "b02", "b03", "b04"], items          # the bullet itself is gone, each item is whole
+    assert not any("\u2022" in i for i in items)
+
+def test_features_numbered_list_is_a_real_list_and_keeps_its_numbers():
+    r = convert("features"); b = " ".join(r["bodies"].values()); ols = re.findall(r"<ol[^>]*>(.*?)</ol>", b, re.S)
+    assert len(ols) == 1, len(ols)
+    items = [strip(x) for x in re.findall(r"<li>(.*?)</li>", ols[0], re.S)]
+    assert [i[:6] for i in items] == [f"{k}. n0{k}" for k in range(1, 6)], items
+
+def test_features_tables_have_rows_cells_and_header_cells():
+    r = convert("features"); b = " ".join(r["bodies"].values()); tables = re.findall(r"<table>(.*?)</table>", b, re.S)
+    assert len(tables) == len(r["truth"]["tables"]), len(tables)
+    for t, want in zip(tables, r["truth"]["tables"]):
+        head = [strip(x) for x in re.findall(r'<th scope="col">(.*?)</th>', t, re.S)]
+        assert head == want["head"], (head, want["head"])
+        rows = [[strip(c) for c in re.findall(r"<td>(.*?)</td>", row, re.S)] for row in re.findall(r"<tr>(.*?)</tr>", t.split("<tbody>")[1], re.S)]
+        assert rows == want["cells"], (rows, want["cells"])
+        if want["caption"]: assert strip(re.search(r"<caption>(.*?)</caption>", t, re.S).group(1)) == want["caption"]
+    assert "Table 1." not in re.sub(r"<table>.*?</table>", "", b, flags=re.S), "the table caption is also in the running text"
+
+def test_features_columns_that_may_be_a_table_are_kept_as_text_and_reported():
+    r = convert("features"); c = check_of(r, "tables: text set out in columns")
+    assert c and c[0][0] == "warn" and str(r["truth"]["unsure_pages"][0]) in c[0][1], c
+    assert any(p["pdf_page"] == r["truth"]["unsure_pages"][0] for p in r["res"]["pages_to_check"])
+
+def test_features_pictures_are_placed_with_their_captions():
+    r = convert("features"); b = " ".join(r["bodies"].values()); figs = re.findall(r"<figure[^>]*>(.*?)</figure>", b, re.S)
+    want = r["truth"]["pictures"]
+    assert len(figs) == len(want), (len(figs), len(want))
+    for f, w in zip(figs, want):
+        src = re.search(r'src="\.\./images/([^"]+)"', f).group(1)
+        assert "OEBPS/images/" + src in r["names"], src
+        cap = re.search(r"<figcaption>(.*?)</figcaption>", f, re.S)
+        assert (strip(cap.group(1)) if cap else None) == w["caption"], (cap, w["caption"])
+    assert b.count("Figure 1.") == 1, "the caption is in the figure and also in the running text"
+
+def test_features_pictures_without_a_description_are_reported_not_invented():
+    r = convert("features"); c = check_of(r, "pictures:")
+    assert c and c[0][0] == "warn" and "no description" in c[0][1], c
+    assert "alternativeText" not in r["opf"], "the book claims alternative text it does not have"
+    import csv
+    rows = list(csv.DictReader(open(os.path.join(r["work"], "pictures.csv"), encoding="utf-8")))
+    assert len(rows) == len(r["truth"]["pictures"]) and all(not x["description"] for x in rows), rows
+    assert any("Figure 1" in x["caption"] for x in rows)
+
+def test_features_a_description_typed_by_a_person_becomes_the_alt_text():
+    import csv
+    r = convert("features"); path = os.path.join(r["work"], "pictures.csv"); rows = list(csv.DictReader(open(path, encoding="utf-8")))
+    d = tempfile.mkdtemp(prefix="pdf2epub-test-"); mine = os.path.join(d, "pictures.csv")
+    with open(mine, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys())); w.writeheader()
+        for k, x in enumerate(rows): x["description"] = f"Bars of colour, picture {k + 1}"; w.writerow(x)
+    out = os.path.join(d, "again.epub")
+    res = auto.convert(r["pdf"], out, os.path.join(d, "work"), log=lambda *a: None, verify=False, pictures=mine)
+    z = zipfile.ZipFile(out); b = " ".join(z.read(n).decode() for n in z.namelist() if "/text/part" in n)
+    assert 'alt="Bars of colour, picture 1"' in b and 'alt="Bars of colour, picture 2"' in b
+    c = [x for x in res["checks"] if x[1].startswith("pictures:") and "placed" in x[1]]
+    assert c and c[0][0] == "ok", c
+    assert "alternativeText" in z.read("OEBPS/content.opf").decode()
+
+def test_features_a_caption_with_no_picture_is_reported():
+    r = convert("features"); c = check_of(r, "pictures: captions with no picture")
+    assert c and c[0][0] == "warn" and str(r["truth"]["lone_captions"][0]) in c[0][1], c
+    assert r["text"].count("Figure 3.") == 1                  # and its words are still in the book
+
+def test_features_front_matter_is_recognised_with_landmarks():
+    r = convert("features"); lm = r["nav"].split('id="landmarks"')[1]
+    for kind in ("titlepage", "copyright-page", "dedication"): assert f'epub:type="{kind}"' in lm, (kind, lm)
+    start = re.search(r'epub:type="bodymatter" href="text/([^"]+)"', lm).group(1)
+    first_chapter = next(f for f, t in r["toc"] if t == r["truth"]["chapters"][0])
+    assert start == first_chapter, (start, first_chapter)     # reading starts at the first chapter, not at the title page
+    bodies = r["bodies"]; cp = next(b for b in bodies.values() if 'epub:type="copyright-page"' in b)
+    assert "All rights reserved" in cp and "For Mira" not in cp
+    assert any('epub:type="dedication"' in b and "For Mira and Tomas" in b for b in bodies.values())
+
+def test_features_book_is_a_valid_epub():
+    c = check_of(convert("features"), "EPUBCheck")
+    if c and "was not run" not in c[0][1]: assert c[0][0] == "ok", c       # nothing to test without Java and the jar
+
+def test_broken_font_characters_fail_the_conversion_and_name_the_pages():
+    r = convert("broken_font"); c = check_of(r, "characters:")
+    assert c and c[0][0] == "fail" and str(r["truth"]["broken"]) in c[0][1], c
+    assert [p["pdf_page"] for p in r["res"]["pages_to_check"]] == [1, 2], r["res"]["pages_to_check"]
+    assert "\ufffd" in r["text"] and "\x01" not in " ".join(r["bodies"].values())
+
+def test_difficulty_score_counts_broken_font_characters_like_the_converter():
+    from pdf2epub import scan
+    r = convert("broken_font"); sc = scan.scan(r["pdf"], log=lambda *a: None)
+    part = [p for p in sc["parts"] if p[1] == "characters with no meaning"]
+    assert part and str(r["truth"]["broken"]) + " characters" in part[0][2], sc["parts"]
+    assert r["res"]["unmapped_characters"] == r["truth"]["broken"]
+    assert sc["band"] in ("hard", "very hard"), sc                # a book the converter fails must not be called easy
+    clean = scan.scan(convert("simple")["pdf"], log=lambda *a: None)
+    assert not [p for p in clean["parts"] if p[1] == "characters with no meaning"]
+
+def test_second_reading_can_cover_every_page_and_reports_each_one():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    r = convert("features"); d = tempfile.mkdtemp(prefix="pdf2epub-test-")
+    res = auto.convert(r["pdf"], os.path.join(d, "x.epub"), os.path.join(d, "work"), log=lambda *a: None, verify=True, verify_pages="all")
+    c = [x for x in res["checks"] if x[1].startswith("second reading")]
+    assert c and "on all" in c[0][1], c
+    got = [p["pdf_page"] for p in res["second_reading_pages"]]
+    assert len(got) >= 6 and got == sorted(got) and all(0 < p["agree"] <= 1 for p in res["second_reading_pages"]), res["second_reading_pages"]
 
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]; failed = 0

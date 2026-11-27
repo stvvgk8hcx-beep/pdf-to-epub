@@ -21,6 +21,7 @@
     python -m pdf2epub profiles
     python -m pdf2epub scan    BOOK.pdf                      difficulty score out of 100, with reasons
     python -m pdf2epub auto    BOOK.pdf BOOK.epub [--work DIR] [--title T] [--author A] [--corrections FILE] [--force-ocr]
+                               [--fast | --verify-pages N | --verify-pages all] [--pictures FILE]
     python -m pdf2epub batch   FOLDER OUT_FOLDER [--jobs N] [--fast]    every PDF in a folder, several at a time
     python -m pdf2epub bench   AUTO.epub TRUSTED.epub        how close is an automatic result to a hand-checked one
 """
@@ -123,6 +124,8 @@ def main():
     sp.add_argument("pdf"); sp.add_argument("epub"); sp.add_argument("--work", default="work"); sp.add_argument("--title"); sp.add_argument("--author")
     sp.add_argument("--corrections", help="CSV of fixes typed after reading review.html (page, find, replace)"); sp.add_argument("--force-ocr", action="store_true")
     sp.add_argument("--fast", action="store_true", help="skip the second reading of sample pages (saves about half a minute)")
+    sp.add_argument("--verify-pages", default="8", metavar="N", help="how many pages get the second reading: a number, or 'all' for the whole book (default 8)")
+    sp.add_argument("--pictures", help="CSV with a description for each picture (file, description). Default: pictures.csv in the work folder, which a run writes for you to fill in")
     sp = sub.add_parser("batch", help="convert every PDF in a folder, several at a time")
     sp.add_argument("folder"); sp.add_argument("out_folder"); sp.add_argument("--jobs", type=int, help="how many books at once (default: half the processor's threads)"); sp.add_argument("--fast", action="store_true")
     sp = sub.add_parser("bench", help="compare an automatic EPUB with a trusted one"); sp.add_argument("auto_epub"); sp.add_argument("trusted_epub")
@@ -148,10 +151,13 @@ def main():
         scan.scan(a.pdf); return 0
     if a.cmd == "auto":
         from . import scan, auto
+        if a.verify_pages != "all" and not (a.verify_pages.isdigit() and int(a.verify_pages) > 0): print(f"{now()} --verify-pages takes a number above 0, or the word all"); return 2
+        if a.pictures and not os.path.exists(a.pictures): print(f"{now()} no such file: {a.pictures}"); return 2
         sc = scan.scan(a.pdf)
-        res = auto.convert(a.pdf, a.epub, a.work, title=a.title, author=a.author, corrections=a.corrections, force_ocr=a.force_ocr, verify=not a.fast)
+        res = auto.convert(a.pdf, a.epub, a.work, title=a.title, author=a.author, corrections=a.corrections, force_ocr=a.force_ocr, verify=not a.fast,
+                           verify_pages=a.verify_pages if a.verify_pages == "all" else int(a.verify_pages), pictures=a.pictures)
         bad = res["lines_lost"] > 0 or res.get("failed_checks", 0) > 0
-        print(f"{now()} self-check: every line that was read is in the EPUB: {'NO, ' + str(res['lines_lost']) + ' missing' if bad else 'yes'}")
+        print(f"{now()} self-check: every line that was read is in the EPUB: {'NO, ' + str(res['lines_lost']) + ' missing' if res['lines_lost'] else 'yes'}")
         if res.get("flags_high", 0) + res.get("flags_check", 0): print(f"{now()} {res['flags_high'] + res['flags_check']} words need a person: open {os.path.join(a.work, 'review.html')}")
         if res["source"] == "text layer":
             advice = "The checks above are the tool's own opinion. Open the EPUB and compare a few pages of each kind with the PDF before relying on it."

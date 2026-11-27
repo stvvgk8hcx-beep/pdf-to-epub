@@ -21,6 +21,14 @@ import pymupdf
 LIG = {"ﬁ": "fi", "ﬀ": "ff", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl"}
 WORD_RE = re.compile(r"[^\W\d_]+(?:[-’][^\W\d_]+)*")
 
+def is_unmapped(c):
+    """True for a character the PDF gives no real meaning for: a control code, a private-use code point, or a replacement mark.
+    scan.py and auto.py both count with this, so the difficulty score and the conversion check agree."""
+    o = ord(c)
+    return (o < 32 or 0x7f <= o <= 0x9f or 0xE000 <= o <= 0xF8FF or o in (0xFFFD, 0xFFFE) or o >= 0xF0000) and not c.isspace()
+def is_control(c):
+    o = ord(c); return o < 32 or 0x7f <= o <= 0x9f or o == 0xFFFE
+
 class Ch:
     __slots__ = ("c", "x0", "x1", "oy", "size", "font", "y0", "y1")
     def __init__(s, c, bbox, origin, size, font):
@@ -277,7 +285,7 @@ def write_epub(out, meta, css, docs, images, toc, pages, cover, start_file, summ
 <meta property="schema:accessibilityFeature">structuralNavigation</meta>
 <meta property="schema:accessibilityFeature">tableOfContents</meta>
 <meta property="schema:accessibilityFeature">readingOrder</meta>
-<meta property="schema:accessibilityFeature">alternativeText</meta>
+{'' if meta.get("no_alt_text") else '<meta property="schema:accessibilityFeature">alternativeText</meta>'}
 <meta property="schema:accessibilityFeature">pageBreakMarkers</meta>
 <meta property="schema:accessibilityFeature">pageNavigation</meta>
 <meta property="schema:accessibilityFeature">displayTransformability</meta>

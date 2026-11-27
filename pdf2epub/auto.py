@@ -21,7 +21,7 @@ footnotes -> write the EPUB -> check that every word that came in went out -> wr
 """
 import os, re, sys, csv, json, html, uuid, base64, io, datetime, statistics, collections
 import pymupdf
-from . import core, ocr, vote
+from . import core, ocr, vote, layout
 from .core import Hyphenator, write_epub, XHEAD, esc
 
 def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -58,13 +58,14 @@ def text_layer_lines(page, i, stats=None):
         def flush():
             if cur:
                 t = "".join(core.LIG.get(ch.c, ch.c) for ch in cur)
-                bad = sum(1 for ch in t if ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or 0xE000 <= ord(ch) <= 0xF8FF or ch == "\ufffe")
+                bad = sum(1 for ch in t if core.is_unmapped(ch))
                 if bad:                                    # glyphs the PDF gives no real character for
-                    t = "".join("\ufffd" if (ord(ch) < 32 or 0x7f <= ord(ch) <= 0x9f or ch == "\ufffe") else ch for ch in t)
-                    if stats is not None: stats["unmapped_characters"] += bad; stats.setdefault("_unmapped_pages", set()).add(i)
+                    t = "".join("\ufffd" if core.is_control(ch) else ch for ch in t)
+                    if stats is not None: stats["unmapped_characters"] += bad; stats.setdefault("_unmapped_pages", collections.Counter())[i] += bad
                 it = sum(1 for ch in cur if re.search(r"Ital|Obl", ch.font)) * 2 > len(cur)
+                bold = sum(1 for ch in cur if re.search(r"Bold|Black|Heavy|Semi|Demi", ch.font)) * 2 > len(cur)
                 words.append(dict(t=t, x=min(ch.x0 for ch in cur), y=min(ch.y0 for ch in cur), w=max(ch.x1 for ch in cur) - min(ch.x0 for ch in cur),
-                                  h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, agreed=True)); cur.clear()
+                                  h=statistics.median(ch.size for ch in cur), c=100.0, italic=it, bold=bold, agreed=True)); cur.clear()
         is_sup = lambda ch: ch.c.isdigit() and ch.size <= 0.72 * ln.size      # a raised note number
         def close():
             was = bool(cur) and is_sup(cur[-1]); flush()
@@ -147,6 +148,11 @@ def strip_furniture(pages):
     body = statistics.median(hs) if hs else 10
     for i, (lines, dim) in pages.items():
         if lines: top[key_of(" ".join(w["t"] for w in lines[0]["words"]))] += 1
+    with_no = lambda l: " ".join(w["t"] for w in l["words"]) + (" " + l["lineno"] if l.get("lineno") else "")     # a page number far to the right was set aside as a line number
+    # where running heads sit: the height on the page that the first line of many pages shares
+    firsts = collections.Counter(round(lines[0]["yb"] / 2) for lines, dim in pages.values() if lines and lines[0]["yb"] < 0.14 * dim[1])
+    head_y = None
+    if firsts and firsts.most_common(1)[0][1] >= max(4, 0.3 * len(pages)): head_y = firsts.most_common(1)[0][0] * 2
     for i, (lines, dim) in pages.items():
         if not lines: continue
         Hh = dim[1]; bh = statistics.median(l["h"] for l in lines)
@@ -165,8 +171,11 @@ def strip_furniture(pages):
             same_row = len(lines) > 1 and abs(lines[1]["yb"] - lines[0]["yb"]) < 0.5 * bh
             is_num = re.fullmatch(r"\W*(\d{1,4}|[ivxlc]+)\W*", t0, re.I) is not None
             display = lines[0]["h"] > 1.3 * body                # a chapter title often repeats as the running head of its later pages
-            if lines[0]["yb"] < 0.14 * Hh and not display and (is_num or (top[key_of(t0)] >= 3 and len(lines) > 1 and (gap > 0.5 * bh or same_row))):
-                if num(t0): labels.setdefault(i, num(t0))
+            # a short chapter's running head is seen only once or twice: know it by its place, its page number and the space under it
+            gaps = sorted(b_["y"] - a_["yb"] for a_, b_ in zip(lines[1:], lines[2:]) if b_["yb"] > a_["yb"])
+            by_place = head_y is not None and abs(lines[0]["yb"] - head_y) <= 2 and num(with_no(lines[0])) is not None and len(t0.split()) <= 12 and len(lines) > 3 and gaps and gap > max(1.5 * gaps[len(gaps) // 2], gaps[len(gaps) // 2] + 0.3 * bh)
+            if lines[0]["yb"] < 0.14 * Hh and not display and (is_num or by_place or (top[key_of(t0)] >= 3 and len(lines) > 1 and (gap > 0.5 * bh or same_row))):
+                if num(with_no(lines[0])): labels.setdefault(i, num(with_no(lines[0])))
                 lines.pop(0)
             else: break
         while lines:
@@ -231,24 +240,100 @@ def heading_case(t):
         return " ".join(w.upper() if ROMAN.match(w) and len(ws) > 1 and k == len(ws) - 1 else (w if (w in small and k) else w[:1].upper() + w[1:]) for k, w in enumerate(ws))
     return t
 
-def build_blocks(pages, labels, H, report):
+BULLETS = "\u2022\u25cf\u25aa\u25a0\u25e6\u2023\u25cb\u25b8\u25ba\u27a2"
+
+def list_marker(l):
+    """(kind, value, x where the item's text starts) when the line opens with a bullet, a number or a letter in brackets."""
+    ws = l["words"]; w0 = ws[0]; t = w0["t"]
+    if w0.get("sup") or not t: return None
+    if t[0] in BULLETS:
+        if len(t) == 1: return ("ul", t, ws[1]["x"]) if len(ws) > 1 else None
+        return ("ul", t[0], w0["x"] + 1.5 * w0["w"] / len(t))
+    if len(ws) < 2: return None
+    m = re.fullmatch(r"\(?(\d{1,3})[.)]", t)
+    if m: return ("ol", int(m.group(1)), ws[1]["x"])
+    m = re.fullmatch(r"\(([ivx]{1,5})\)", t)
+    if m and core_roman_val(m.group(1)) and to_roman(core_roman_val(m.group(1))) == m.group(1): return ("ol-i", core_roman_val(m.group(1)), ws[1]["x"])
+    m = re.fullmatch(r"\(?([a-z])\)", t)
+    if m: return ("ol-a", ord(m.group(1)) - 96, ws[1]["x"])
+    return None
+
+def find_lists(lines, bh, is_head, carry=None):
+    """Mark the lines that belong to bulleted or numbered lists.
+
+    An item is its marker line plus the lines under it that start where its text starts (a hanging indent).
+    Bullets need two items in a row, numbers three counting up from 1, so one stray number does not make a list.
+    carry is the list left open at the end of the page before: (kind, last value or bullet).
+    Returns role per line: None, ("s", list number, kind, continues the carried list) or ("c", list number).
+    """
+    role = [None] * len(lines); marks = [list_marker(l) for l in lines]; k = 0; ln = 0
+    while k < len(lines):
+        m = marks[k]
+        if not m or is_head(k): k += 1; continue
+        kind, val, tx = m; mx = lines[k]["x0"]
+        cont = bool(carry) and k == 0 and carry[0] == kind and (carry[1] == val if kind == "ul" else carry[1] + 1 == val)
+        if kind != "ul" and val != 1 and not cont: k += 1; continue
+        items = []; j = k
+        while True:
+            e = j
+            while e + 1 < len(lines) and not is_head(e + 1) and abs(lines[e + 1]["x0"] - tx) <= 0.6 * bh and 0 < lines[e + 1]["yb"] - lines[e]["yb"] <= 1.7 * max(lines[e]["h"], bh) \
+                  and not (marks[e + 1] and marks[e + 1][0] == kind and abs(lines[e + 1]["x0"] - mx) <= 0.6 * bh): e += 1
+            items.append((j, e)); nx = e + 1
+            if nx < len(lines) and marks[nx] and marks[nx][0] == kind and abs(lines[nx]["x0"] - mx) <= 0.6 * bh and 0 < lines[nx]["yb"] - lines[e]["yb"] <= 2.6 * max(lines[e]["h"], bh) \
+               and (marks[nx][1] == val if kind == "ul" else marks[nx][1] == val + 1):
+                val = marks[nx][1]; tx = marks[nx][2]; j = nx; continue
+            break
+        if len(items) >= (1 if cont else 2 if kind == "ul" else 3):
+            ln += 1
+            for a, z in items:
+                role[a] = ("s", ln, kind, cont)
+                for q in range(a + 1, z + 1): role[q] = ("c", ln)
+            k = items[-1][1] + 1
+        else: k += 1
+    return role
+
+def contents_pages(pages, bh):
+    """Which pages are the book's contents pages. The same test build_blocks uses, run early so tables are not looked for there."""
+    fold = lambda s: re.sub(r"[\W_]", "", s.lower()); out = set(); inside = False
+    for i in sorted(pages):
+        lines = pages[i][0]
+        if not lines: continue
+        if any(fold(" ".join(w["t"] for w in l["words"])) in ("contents", "tableofcontents") for l in lines[:3]): inside = True
+        elif inside:
+            ends = sum(1 for l in lines if re.fullmatch(r"\d{1,4}|[ivxlc]{1,7}", l["words"][-1]["t"].lower()) or l.get("lineno"))
+            if lines[0]["h"] > 1.3 * bh or ends < 0.3 * len(lines): inside = False
+        if inside: out.add(i)
+    return out
+
+def build_blocks(pages, labels, H, report, extras=None, front=None):
+    extras = extras or {}; front = front or {}; carry = None; leaving = False
     allh = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
     bh = statistics.median(allh) if allh else 10
     widths = sorted(l["x1"] - l["x0"] for lines, dim in pages.values() for l in lines if sum(len(w["t"]) for w in l["words"]) > 20)
     full_width = widths[int(len(widths) * 0.9)] if widths else 1e9
     chapters = []; cur_ch = None; cur = None; seq = 0; in_contents = False
     structure_fold = lambda s: re.sub(r"[\W_]", "", s.lower())
-    def new_chapter(title):
+    def new_chapter(title, kind=None):
         nonlocal cur_ch, cur
-        cur_ch = dict(title=title, blocks=[], notes=[]); chapters.append(cur_ch); cur = None
+        cur_ch = dict(title=title, blocks=[], notes=[], type=kind); chapters.append(cur_ch); cur = None
     for i in sorted(pages):
         lines, dim = pages[i]; seq += 1
         lab = labels.get(i) or ("" if labels.get("_inferred") else f"[{seq}]")
         pbrun = [lab, frozenset({"pb"})]; placed = not lab
+        ex = sorted(extras.get(i, []), key=lambda e: e[0])          # pictures and tables on this page, by height on the page
+        def emit(upto, after_text):
+            nonlocal cur
+            while ex and ex[0][0] <= upto:
+                if cur_ch is None: new_chapter("Front matter")
+                b = ex.pop(0)[1]; cur_ch["blocks"].append(b)
+                if b.kind == "table" and after_text: cur = None      # a table in the run of the text ends the paragraph above it
         if not lines:
             if cur_ch is None: new_chapter("Front matter")
-            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); cur = None; continue
+            b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b); emit(9e9, False); cur = None; continue
         W, Hh = dim
+        kind = front.get(i)
+        if kind in ("copyright-page", "dedication"): new_chapter(dict(dedication="Dedication").get(kind, "Copyright"), kind); leaving = False
+        elif cur_ch is not None and cur_ch.get("type") in ("copyright-page", "dedication"): leaving = True
         tops = [structure_fold(" ".join(w["t"] for w in l["words"])) for l in lines[:3]]
         if any(x in ("contents", "tableofcontents") for x in tops): in_contents = True
         elif in_contents:
@@ -273,7 +358,7 @@ def build_blocks(pages, labels, H, report):
         centre = (Lm + R) / 2
         def heading(k, l):
             t = " ".join(w["t"] for w in l["words"]); letters = re.sub(r"[^A-Za-z]", "", t)
-            if not letters or len(t.split()) > 12: return 0
+            if not letters or len(t.split()) > 12 or kind in ("copyright-page", "dedication"): return 0
             big = l["h"] >= 1.18 * bh
             centred = l["x0"] > Lm + 0.6 * bh and l["x1"] < R - 0.6 * bh and abs((l["x0"] + l["x1"]) / 2 - centre) < 1.5 * bh
             caps = letters.isupper() and len(letters) >= 3
@@ -316,7 +401,26 @@ def build_blocks(pages, labels, H, report):
             k = j + 1
         pitches = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
         pitch0 = pitches[len(pitches) // 4] if pitches else bh * 1.4
+        notes_part = cur_ch is not None and structure_fold(cur_ch["title"]).startswith(("notes", "endnotes"))
+        role = [None] * len(lines)
+        if not (in_contents or mostly_small or notes_part or kind):
+            role = find_lists(lines, bh, lambda q: bool(heading(q, lines[q])), carry if (cur is not None and cur.kind == "list") else None)
+        carry = None
+        if leaving and not (heading(0, lines[0]) == 1 and not vflag[0] and not role[0]): new_chapter("Front matter")
+        leaving = False
         for k, l in enumerate(lines):
+            emit(l["y"], k > 0)
+            if role[k]:
+                if cur_ch is None: new_chapter("Front matter")
+                if role[k][0] == "s":
+                    lk = role[k][2]; mk = list_marker(l)
+                    if not (cur is not None and cur.kind == "list" and (cur.ln == (i, role[k][1]) or (role[k][3] and cur.ln[0] != i))):
+                        cur = Block("list"); cur.ordered = lk != "ul"; cur.items = []; cur_ch["blocks"].append(cur); report["lists"] += 1
+                    cur.ln = (i, role[k][1]); cur.items.append([]); report["list_items"] += 1; carry = (lk, mk[1])
+                    if lk == "ul":                                # the bullet itself is not text: the reading system draws one
+                        l = dict(l, words=([dict(l["words"][0], t=l["words"][0]["t"][1:])] if len(l["words"][0]["t"]) > 1 else []) + l["words"][1:])
+                if not placed: cur.items[-1].append(list(pbrun)); placed = True
+                H.append(cur.items[-1], line_runs(l)); continue
             hd = 0 if vflag[k] else heading(k, l)
             if hd:
                 t = " ".join(w["t"] for w in l["words"])
@@ -326,7 +430,7 @@ def build_blocks(pages, labels, H, report):
                 if hd == 1:
                     if cur_ch is not None and cur_ch["blocks"] and cur_ch["blocks"][-1].kind == "h1" and cur_ch["blocks"][-1].page == i:
                         cur_ch["blocks"][-1].runs += [[" ", frozenset()]] + line_runs(l); cur_ch["title"] += " " + t; continue
-                    new_chapter(t)
+                    new_chapter(t, "titlepage" if kind == "titlepage" and not any(c.get("type") == "titlepage" for c in chapters) else None)
                 elif cur_ch is None: new_chapter("Front matter")
                 b = Block("h1" if hd == 1 else "h2"); b.page = i
                 if not placed: b.runs.append(list(pbrun)); placed = True
@@ -355,6 +459,7 @@ def build_blocks(pages, labels, H, report):
                 cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
             H.append(cur.runs, line_runs(l))
+        emit(9e9, True)
         if not placed and cur_ch is not None:
             b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b)
         if foot:
@@ -407,43 +512,60 @@ span.ln { float: right; font-size: 0.75em; opacity: 0.75; text-indent: 0; paddin
 section.pagenotes { font-size: 0.9em; margin-top: 2em; border-top: 1px solid; }
 section.pagenotes p { text-indent: 0; margin-top: 0.4em; }
 figure { margin: 1em 0; text-align: center; } figure img { max-width: 100%; }
+figcaption { font-size: 0.9em; margin-top: 0.4em; text-align: left; }
+ul, ol { margin: 0.6em 0; padding-left: 1.6em; } li { margin: 0.2em 0; }
+ol.printed { list-style: none; padding-left: 0; } ol.printed li { text-indent: -1.6em; margin-left: 1.6em; }
+table { border-collapse: collapse; margin: 1em 0; font-size: 0.92em; }
+caption { text-align: left; font-style: italic; margin-bottom: 0.3em; }
+th, td { border-top: 1px solid; border-bottom: 1px solid; padding: 0.2em 0.6em 0.2em 0; text-align: left; vertical-align: top; }
 div.cover { text-align: center; } div.cover img { max-width: 100%; max-height: 100vh; }
 """
 
-def second_reading(doc, raw_words, work, sample=8, log=print):
-    """Read a spread of pages a second way (OCR of the page picture) and compare with the PDF's own text.
+def second_reading(doc, raw_words, work, sample=8, log=print, detail=None):
+    """Read pages a second way (OCR of the page picture) and compare with the PDF's own text.
 
     A text layer can be wrong while looking fine: missing spaces, wrong letters from a broken font. The picture of
     the page does not have those faults, so a low match on a page means the text layer there should not be trusted.
+    sample is how many pages to read, spread through the book, or "all". detail, if given, is filled with {page index: match}.
     Returns a check, or None when there is nothing to compare.
     """
     if not ocr.have_tesseract(): return ("warn", "second reading: not run, because Tesseract is not installed. Words in the PDF's text were not checked against the page pictures")
     fold = lambda t: re.sub(r"[\W_]", "", t.lower())
     cand = [i for i in sorted(raw_words) if len(raw_words[i]) >= 120]
     if not cand: return None
-    idx = sorted({cand[int(k * (len(cand) - 1) / max(1, sample - 1))] for k in range(sample)})
+    whole = sample == "all" or int(sample) >= len(cand)
+    idx = cand if whole else sorted({cand[int(k * (len(cand) - 1) / max(1, int(sample) - 1))] for k in range(int(sample))})
+    todo = [i for i in idx if not os.path.exists(os.path.join(work, f"verify-{i:04d}.tsv"))]
+    pngs = {}
+    for i in todo:                                             # pictures are made here, one at a time; the reading runs several at once
+        pngs[i] = os.path.join(work, f"verify-{i:04d}.png"); doc[i].get_pixmap(dpi=200, colorspace=pymupdf.csGRAY).save(pngs[i])
+    def read(i):
+        ocr._run([ocr.tesseract_cmd(), pngs[i], os.path.join(work, f"verify-{i:04d}"), "--psm", "3", "--dpi", "200", "-l", "eng", "-c", "tessedit_create_tsv=1"])
+        try: os.remove(pngs[i])
+        except OSError: pass
+    if todo:
+        import concurrent.futures
+        if len(todo) > 16: log(f"{now()} second reading: {len(todo)} pages to read from their pictures")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, (os.cpu_count() or 2) // 2))) as pool: list(pool.map(read, todo))
     rates = []
     for i in idx:
-        png = os.path.join(work, f"verify-{i:04d}.png"); base = os.path.join(work, f"verify-{i:04d}")
-        if not os.path.exists(base + ".tsv"):
-            pm = doc[i].get_pixmap(dpi=200, colorspace=pymupdf.csGRAY); pm.save(png)
-            ocr._run([ocr.tesseract_cmd(), png, base, "--psm", "3", "--dpi", "200", "-l", "eng", "-c", "tessedit_create_tsv=1"])
-        seen = collections.Counter(fold(w["t"]) for l in ocr.read_tsv(base + ".tsv", i) for w in l["words"] if len(fold(w["t"])) >= 3)
+        tsv = os.path.join(work, f"verify-{i:04d}.tsv")
+        if not os.path.exists(tsv): continue
+        seen = collections.Counter(fold(w["t"]) for l in ocr.read_tsv(tsv, i) for w in l["words"] if len(fold(w["t"])) >= 3)
         ours = collections.Counter(x for x in (fold(t) for t in raw_words[i]) if len(x) >= 3)
         if sum(seen.values()) < 60: continue
         # hyphenated line ends and ligatures differ between the two readings, so compare letters as well as whole words
         match = sum((seen & ours).values()) / max(1, max(sum(seen.values()), sum(ours.values())))
         rates.append((match, i))
-        try: os.remove(png)
-        except OSError: pass
     if not rates: return None
+    if detail is not None: detail.update({i: round(r, 3) for r, i in rates})
     mean = sum(r for r, i in rates) / len(rates); low = sorted((r, i) for r, i in rates if r < 0.85)
     lvl = "ok" if mean >= 0.9 and not low else ("fail" if mean < 0.75 else "warn")
-    msg = f"second reading: on {len(rates)} sample pages, {mean * 100:.0f}% of words agree between the PDF's text and a fresh reading of the page picture"
-    if low: msg += ". Lowest pages: " + ", ".join(f"{i + 1} ({r * 100:.0f}%)" for r, i in low[:6])
+    msg = f"second reading: on {'all ' if whole else ''}{len(rates)} {'' if whole else 'sample '}pages, {mean * 100:.0f}% of words agree between the PDF's text and a fresh reading of the page picture"
+    if low: msg += f". {len(low)} pages under 85%, lowest: " + ", ".join(f"{i + 1} ({r * 100:.0f}%)" for r, i in low[:8])
     return (lvl, msg)
 
-def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=None, force_ocr=False, log=print, verify=True):
+def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=None, force_ocr=False, log=print, verify=True, verify_pages=8, pictures=None):
     os.makedirs(work, exist_ok=True)
     pymupdf.TOOLS.mupdf_display_errors(False)
     try: doc = pymupdf.open(pdf)
@@ -451,7 +573,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if doc.needs_pass: raise SystemExit("This PDF is locked with a password. This tool does not remove protection. Open it with its password in a PDF reader and save an unlocked copy you are entitled to make, or use a file that is not locked.")
     n = len(doc); H = Hyphenator()
     if n == 0: raise SystemExit("This PDF has no pages.")
-    report = collections.Counter(); pages = {}; flags = []; pngs = {}
+    report = collections.Counter(); pages = {}; flags = []; pngs = {}; reread = {}
     use_text = has_text_layer(doc) and not force_ocr
     fixes = collections.defaultdict(dict)
     if corrections and os.path.exists(corrections):
@@ -498,8 +620,8 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             l["words"] = [w for w in l["words"] if w["t"] != ""]
         pages[i] = ([l for l in lines if l["words"]], dim)
     from . import structure
-    guessed = (None, None, None)
-    if not (title or (doc.metadata.get("title") or "").strip()): guessed = structure.guess_title(pages)
+    guessed = structure.guess_title(pages); title_page = guessed[2]
+    if title or (doc.metadata.get("title") or "").strip(): guessed = (None, None, None)
     words_in = [w["t"] for i in sorted(pages) for l in pages[i][0] for w in l["words"]]
     raw_words = {i: [w["t"] for l in pages[i][0] for w in l["words"]] for i in pages}
     labels = strip_furniture(pages)
@@ -508,21 +630,91 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
         for l in pages[i][0]: H.feed(" ".join(w["t"] for w in l["words"]))
     hs_ = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
     body_h = statistics.median(hs_) if hs_ else 10
+    fold_ = lambda t: re.sub(r"[\W_]", "", t.lower())
+    lifted = []                                               # lines taken out of the text as captions and tables: the self-check still looks for them
+    extras = collections.defaultdict(list); images = {}; pics = []; risk = collections.defaultdict(list); checks = []
     if use_text:
-        for i in sorted(pages): pages[i] = (split_columns(pages[i][0], body_h, report), pages[i][1])
-    chapters, bh = build_blocks(pages, labels, H, report)
-    from . import structure
-    checks = structure.link_notes(chapters, report) + structure.check_contents(chapters)
+        lone_captions = []; unsure_pages = []; table_pages = []; headless = []; cut_short = []
+        use = layout.picture_counts(doc); skip = contents_pages(pages, body_h)
+        said = layout.read_descriptions(pictures or os.path.join(work, "pictures.csv"))
+        def as_runs(ls):
+            r = []
+            for l in ls: H.append(r, line_runs(l))
+            return r
+        for i in sorted(pages):
+            lines, dim = pages[i]; gone = set()
+            found = [] if (i == 0 and not lines) else layout.find_pictures(doc[i], lines, use)       # a first page with no text is the cover
+            if found:
+                caps, lone = layout.match_captions(lines, found, body_h)
+                for n_, r in enumerate(found):
+                    try: data, pw, ph = layout.render(doc[i], r)
+                    except Exception: report["pictures_that_could_not_be_drawn"] += 1; continue
+                    b = Block("figure"); b.page = i; b.img = (f"p{i + 1:04d}-{n_ + 1}.jpg", pw, ph); b.caption = as_runs([lines[k] for k in caps.get(n_, [])]); b.alt = said.get(b.img[0], "")
+                    images[b.img[0]] = data; extras[i].append((r["y0"], b)); gone.update(caps.get(n_, [])); pics.append(b)
+                if lone: lone_captions.append(i)
+            elif lines and layout.match_captions(lines, [], body_h)[1]: lone_captions.append(i)
+            rest = [l for k, l in enumerate(lines) if k not in gone]
+            tabs, unsure = layout.find_tables(doc[i], rest, body_h, skip=i in skip)
+            gone = set()
+            for t in tabs:
+                b = Block("table"); b.page = i; b.header = t["header"]; b.rows = [[line_runs(dict(words=c)) for c in row] for row in t["rows"]]; b.caption = as_runs([rest[k] for k in t["caption"]])
+                extras[i].append((t["y"], b)); gone.update(t["used"]); gone.update(t["caption"]); report["tables"] += 1; table_pages.append(i)
+                if not t["header"]: headless.append(i)
+                if t["partial"]: cut_short.append(i)
+            if unsure: unsure_pages.append(i); report["pages_with_text_in_columns_left_as_text"] += 1
+            for run in unsure:                                 # read these across, row by row: if it is a table, reading down the columns would pull every row apart
+                for k in run: rest[k]["rowwise"] = True
+            kept_ = {id(o) for k, o in enumerate(rest) if k not in gone}      # a table row is looked for cell by cell: a cell that ran on to a second line was joined up
+            lifted += [(i, fold_("".join(w["t"] for w in c))) for l in lines if id(l) not in kept_ for c in layout.cells_of(l, 1.2 * body_h)]
+            pages[i] = ([l for k, l in enumerate(rest) if k not in gone], dim)
+        n_of = lambda n_, one, many=None: f"{n_} {one if n_ == 1 else (many or one + 's')}"
+        show = lambda ps: ", ".join(str(q + 1) for q in ps[:12]) + (f" and {len(ps) - 12} more" if len(ps) > 12 else "")
+        if table_pages: checks.append(("ok", f"tables: {n_of(len(table_pages), 'table')} written as real tables, on PDF pages {show(sorted(set(table_pages)))}"))
+        if headless: checks.append(("warn", f"tables: {n_of(len(headless), 'table has', 'tables have')} no header row that could be recognised, on PDF pages {show(sorted(set(headless)))}. A screen reader cannot name the columns"))
+        if unsure_pages: checks.append(("warn", f"tables: text set out in columns on {n_of(len(unsure_pages), 'page')} may be a table. It was kept as running text in reading order. Compare PDF pages {show(unsure_pages)}"))
+        if cut_short: checks.append(("warn", f"tables: {n_of(len(cut_short), 'table')} may be cut short: rows next to {'it' if len(cut_short) == 1 else 'them'} did not fit the columns and were left as text. PDF pages {show(sorted(set(cut_short)))}"))
+        for q in unsure_pages: risk[q].append("text in columns that may be a table")
+        for q in sorted(set(cut_short)): risk[q].append("table that may be cut short")
+        for q in headless: risk[q].append("table with no header row")
+        if pics:
+            os.makedirs(os.path.join(work, "pictures"), exist_ok=True)
+            for b in pics: open(os.path.join(work, "pictures", b.img[0]), "wb").write(images[b.img[0]])
+            lab_of = lambda q: labels.get(q, "")
+            layout.write_descriptions(os.path.join(work, "pictures.csv"), [(b.img[0], b.page + 1, lab_of(b.page), structure.text_of(b.caption)[:80], b.alt) for b in pics])
+            bare = [b for b in pics if not b.alt]; capt = sum(1 for b in pics if b.caption)
+            report["pictures"] = len(pics); report["pictures_with_captions"] = capt; report["pictures_without_description"] = len(bare)
+            msg = f"pictures: {n_of(len(pics), 'picture')} placed, {capt} with a caption"
+            if bare:
+                checks.append(("warn", msg + f". {n_of(len(bare), 'has', 'have')} no description, so a blind reader gets nothing from them. Write one for each in the description column of {os.path.join(work, 'pictures.csv')} (the pictures are in the pictures folder beside it) and run again"))
+                for b in bare: risk[b.page].append("picture with no description")
+            else: checks.append(("ok", msg + ", all with a description written by a person"))
+        if lone_captions:
+            checks.append(("warn", f"pictures: captions with no picture that could be found on {n_of(len(lone_captions), 'page')} (a drawing made of lines, or a picture this tool cannot see). PDF pages {show(lone_captions)}"))
+            for q in lone_captions: risk[q].append("caption with no picture")
+        for i in sorted(pages):
+            out_, seg = [], []
+            for l in pages[i][0] + [None]:                     # columns are looked for in the stretches between rows that are kept whole
+                if l is None or l.get("rowwise"):
+                    out_ += split_columns(seg, body_h, report); seg = []
+                    if l is not None: out_.append(l)
+                else: seg.append(l)
+            pages[i] = (out_, pages[i][1])
+    front = structure.front_matter(pages, title_page)
+    chapters, bh = build_blocks(pages, labels, H, report, extras, front)
+    checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
-        c2 = second_reading(doc, raw_words, work, log=log)
+        c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread)
         if c2: checks.append(c2)
     if report["pages_that_could_not_be_read"]: checks.append(("warn", f"pages: {report['pages_that_could_not_be_read']} pages could not be read and are missing from the EPUB"))
-    bad_pages = sorted(report.pop("_unmapped_pages", []))
+    unmapped = report.pop("_unmapped_pages", {}); bad_pages = sorted(unmapped)
+    for q in bad_pages: risk[q].append(f"{unmapped[q]} characters with no meaning")
+    for q, r_ in reread.items():
+        if r_ < 0.85: risk[q].append(f"second reading agrees on only {r_ * 100:.0f}% of words")
     if report["unmapped_characters"]:
         share = report["unmapped_characters"] / max(1, sum(len(w) for w in kept))
         checks.append(("fail" if share > 0.002 else "warn", f"characters: {report['unmapped_characters']} characters on {len(bad_pages)} pages have no real character in the PDF (special fonts). Control codes are shown as \ufffd. First pages: {', '.join(str(p + 1) for p in bad_pages[:10])}"))
     # ---------- write ----------
-    ctx = dict(pages=[], seen=set(), file=""); docs = []; toc = []; images = {}; cover = None
+    ctx = dict(pages=[], seen=set(), file=""); docs = []; toc = []; cover = None; landmarks = []; fig_n = 0
     if not pages[0][0]:
         pm = doc[0].get_pixmap(dpi=110); images["cover.jpg"] = pm.tobytes("jpeg"); cover = ("cover.jpg", pm.width, pm.height)
     for c, ch in enumerate(chapters):
@@ -535,6 +727,20 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                     o.append(f'<p class="vl">{carry}{runs_html(ln, ctx)}</p>'); carry = ""
                 if carry: o.append(f'<p class="vl">{carry}</p>')
                 o.append("</div>")
+            elif b.kind == "list":
+                o.append('<ol class="printed" role="list">' if b.ordered else "<ul>")
+                for it in b.items: o.append(f"<li>{runs_html(it, ctx)}</li>")
+                o.append("</ol>" if b.ordered else "</ul>")
+            elif b.kind == "table":
+                o.append("<table>")
+                if b.caption: o.append(f"<caption>{runs_html(b.caption, ctx)}</caption>")
+                rows = list(b.rows)
+                if b.header: o.append("<thead><tr>" + "".join(f'<th scope="col">{runs_html(c, ctx)}</th>' for c in rows.pop(0)) + "</tr></thead>")
+                o.append("<tbody>"); o += ["<tr>" + "".join(f"<td>{runs_html(c, ctx)}</td>" for c in r) + "</tr>" for r in rows]; o.append("</tbody></table>")
+            elif b.kind == "figure":
+                fig_n += 1; name, pw, ph = b.img
+                alt = b.alt or ("Picture with no description yet. Its caption follows." if b.caption else "Picture with no description yet.")
+                o.append(f'<figure id="fig-{fig_n}"><img src="../images/{name}" alt="{html.escape(alt, quote=True)}" width="{pw}" height="{ph}"/>' + (f"<figcaption>{runs_html(b.caption, ctx)}</figcaption>" if b.caption else "") + "</figure>")
             elif b.kind in ("h1", "h2"):
                 tag = b.kind if has_h1 or b.kind == "h1" else "h2"
                 ident = f' id="h-{c + 1}"' if b.kind == "h1" and not has_h1 else ""; has_h1 = has_h1 or b.kind == "h1"
@@ -557,34 +763,55 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                 else: o.append(f"<p>[page {esc(lab.strip('[]'))}] {s}</p>")
             o.append("</section>")
         body = "\n".join(o)
-        docs.append((fn, ch["title"], XHEAD.format(title=esc(ch["title"]), css="../style.css", lang="en") + f'<body>\n<section epub:type="chapter" role="doc-chapter" aria-labelledby="h-{c + 1}">\n{body}\n</section>\n</body></html>\n'))
+        kind = structure.part_kind(ch); ch["kind"] = kind
+        attrs = f'epub:type="{kind[0]}"' + (f' role="{kind[1]}"' if kind[1] else "")
+        if kind[2] and not any(lm[0] == kind[0] for lm in landmarks): landmarks.append((kind[0], fn, kind[2]))
+        docs.append((fn, ch["title"], XHEAD.format(title=esc(ch["title"]), css="../style.css", lang="en") + f'<body>\n<section {attrs} aria-labelledby="h-{c + 1}">\n{body}\n</section>\n</body></html>\n'))
         toc.append((1, ch["title"][:80], fn))
+    kinds = [ch["kind"][0] for ch in chapters]
+    lead = [c for c, k in enumerate(kinds) if k in ("titlepage", "copyright-page", "dedication") or structure.fold(chapters[c]["title"]) in ("contents", "tableofcontents")]
+    start = min(max(lead) + 1, len(docs) - 1) if lead and max(lead) < min(12, len(docs)) else 0      # where the reading starts: after the title, copyright and contents pages
+    if landmarks: checks.append(("ok", "front and back matter: marked for navigation: " + ", ".join(lm[2].lower() for lm in landmarks)))
     meta_t = title or (doc.metadata.get("title") or "").strip() or guessed[0] or os.path.splitext(os.path.basename(pdf))[0]
     if not author and not (doc.metadata.get("author") or "").strip() and guessed[1]: author = guessed[1]
     if guessed[0] and not title: checks.append(("ok", f"title: read from the title page (PDF page {guessed[2] + 1}) as '{guessed[0]}'" + (f", author '{guessed[1]}'" if guessed[1] else ", no author found") + ". Use --title and --author if that is wrong"))
     elif not title and not (doc.metadata.get("title") or "").strip(): checks.append(("warn", "title: no title could be read from the PDF, so the file name was used. Set it with --title and --author"))
     meta = dict(title=meta_t, lang="en", authors=[(author or doc.metadata.get("author") or "Unknown", author or doc.metadata.get("author") or "Unknown", "aut")], publisher="Unknown",
                 date=datetime.date.today().isoformat(), id="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub:" + meta_t)), source="urn:uuid:" + str(uuid.uuid5(uuid.NAMESPACE_URL, "pdf2epub-src:" + meta_t)),
-                cover_alt="Front cover of the book.")
-    summary = ("Converted automatically from a PDF" + ("" if use_text else " by optical character recognition") + ". Headings, a table of contents, print page numbers and marked italics are provided. Recognition errors may remain.")
-    write_epub(out, meta, CSS + ".vh { position: absolute; left: -999em; }\n", docs, images, toc, ctx["pages"], cover, docs[0][0] if docs else "", summary)
+                cover_alt="Front cover of the book.", landmarks=landmarks)
+    bare = report["pictures_without_description"]
+    if bare: meta["no_alt_text"] = True                       # do not claim alternative text the book does not have
+    summary = ("Converted automatically from a PDF" + ("" if use_text else " by optical character recognition") + ". Headings, a table of contents, print page numbers and marked italics are provided. Recognition errors may remain."
+               + (f" {bare} of {report['pictures']} pictures have no text description." if bare else (" Pictures have text descriptions." if report["pictures"] else "")))
+    write_epub(out, meta, CSS + ".vh { position: absolute; left: -999em; }\n", docs, images, toc, ctx["pages"], cover, docs[start][0] if docs else "", summary)
     # ---------- self-checks ----------
     import zipfile
     z = zipfile.ZipFile(out); fold = lambda s: re.sub(r"[\W_]", "", s.lower())
     epub = "".join(fold(html.unescape(re.sub(r"<[^>]+>", "", z.read(f"OEBPS/text/{d[0]}").decode().split("<body>")[1]))) for d in docs)
-    pos = 0; lost = 0; moved = 0
+    pos = 0; lost = 0; moved = 0; lost_on = collections.Counter()
     for i in sorted(pages):
         for l in pages[i][0]:
             s = fold("".join(w["t"] for w in l["words"]))
             if not s: continue
             k = epub.find(s, pos)
             if 0 <= k - pos <= 6000: pos = k + len(s)       # found where expected
-            elif epub.find(s) < 0: lost += 1                # not in the book at all
+            elif epub.find(s) < 0: lost += 1; lost_on[i] += 1      # not in the book at all
             elif len(s) > 12: moved += 1                    # present, but not where the page order says
+    for i, s in lifted:
+        if s and epub.find(s) < 0: lost += 1; lost_on[i] += 1
+    for q, n_ in lost_on.items(): risk[q].append(f"{n_} lines missing from the EPUB")
+    for f in flags:
+        if f.get("prio", 9) <= 2: risk[f["page"]].append("word")
+    for q in list(risk):                                      # many flagged words on one page become one reason
+        n_ = risk[q].count("word")
+        if n_: risk[q] = [x for x in risk[q] if x != "word"] + ([f"{n_} words the two readings could not settle"] if n_ >= 5 else [])
+        if not risk[q]: del risk[q]
     nwords = len(kept); pr = collections.Counter(f["prio"] for f in flags)
     res = dict(when=now(), pdf=os.path.basename(pdf), source="text layer" if use_text else "OCR", pages=n, words=nwords, chapters=len(chapters), furniture_words_removed=len(words_in) - len(kept),
                page_labels_found=len([k for k in labels if k != "_inferred"]), lines_lost=lost, lines_out_of_order=moved, flags_high=pr[1], flags_check=pr[2], flags_info=pr[3], flags_per_1000_words=round((pr[1] + pr[2]) * 1000 / max(1, nwords), 1),
                second_engine=bool(voter and ocr.legacy_dir()), **report, rules=dict(voter.stats) if voter else {})
+    res["pages_to_check"] = [dict(pdf_page=q + 1, printed_page=labels.get(q, ""), reasons=risk[q]) for q in sorted(risk)]
+    res["second_reading_pages"] = [dict(pdf_page=q + 1, agree=r_) for q, r_ in sorted(reread.items())]
     res["checks"] = [list(c) for c in checks]
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if flags:
@@ -605,5 +832,10 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     res["checks"] = [list(c) for c in checks]; res["failed_checks"] = sum(1 for c in checks if c[0] == "fail"); res["warned_checks"] = sum(1 for c in checks if c[0] == "warn")
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     for lvl, text in checks: log(f"{now()} {dict(ok='CHECK OK  ', warn='CHECK WARN', fail='CHECK FAIL')[lvl]} {text}")
+    if res["pages_to_check"]:
+        worst = sorted(res["pages_to_check"], key=lambda r: -len(r["reasons"]))[:8]
+        log(f"{now()} pages to look at first ({len(res['pages_to_check'])} in all, listed with reasons in {os.path.join(work, 'report.json')} and pages-to-check.csv): " + "; ".join(f"{r['pdf_page']} ({', '.join(r['reasons'])})" for r in sorted(worst, key=lambda r: r["pdf_page"])))
+        with open(os.path.join(work, "pages-to-check.csv"), "w", encoding="utf-8", newline="") as fh:
+            w_ = csv.writer(fh); w_.writerow(["pdf_page", "printed_page", "reasons"]); w_.writerows([r["pdf_page"], r["printed_page"], "; ".join(r["reasons"])] for r in res["pages_to_check"])
     log(f"{now()} wrote {out}: {len(chapters)} parts, {nwords} words, lines lost {lost}, review items {pr[1] + pr[2]} ({res['flags_per_1000_words']} per 1000 words)")
     return res

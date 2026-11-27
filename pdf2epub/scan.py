@@ -68,8 +68,14 @@ def scan(pdf, sample=10, log=print):
         else: parts.append((20, "Tesseract not installed", "cannot read this PDF at all until it is installed"))
     else:
         chars = "".join(texts.values())
-        pua = sum(1 for c in chars if 0xE000 <= ord(c) <= 0xF8FF or ord(c) == 0xFFFD or (ord(c) < 32 and c not in "\n\r\t") or 0x7f <= ord(c) <= 0x9f); r = pua / max(1, len(chars))
-        if r > 0.0005: parts.append((round(min(30, 15 + r * 800)), "private-use or unreadable characters", f"{r * 100:.2f}% of characters have no standard meaning; the fonts need a mapping table"))
+        # broken font characters are counted over the whole book, the same way the converter counts them, not on the sample pages only
+        from .core import is_unmapped
+        bad = seen = bad_pages = 0
+        for p in doc:
+            t = p.get_text(); k = sum(1 for c in t if is_unmapped(c)); bad += k; bad_pages += k > 0; seen += sum(1 for c in t if not c.isspace())
+        r = bad / max(1, seen)
+        if r > 0.002: parts.append((50, "characters with no meaning", f"{bad} characters ({r * 100:.2f}%) on {bad_pages} of {n} pages have no real character in the PDF; the converter will fail this book until its fonts have a mapping table"))
+        elif bad: parts.append((round(min(20, 10 + bad_pages / n * 60)), "characters with no meaning", f"{bad} characters on {bad_pages} of {n} pages have no real character in the PDF (broken fonts); they will be shown as a marker and the pages listed"))
         fonts = collections.Counter(); sizes = collections.Counter(); spaces = letters = 0; multi = 0; short = 0; small = 0; lines_n = 0; imgs = 0
         for i in idx:
             d = doc[i].get_text("dict"); xs = []

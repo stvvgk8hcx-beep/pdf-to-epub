@@ -27,7 +27,54 @@ def each_run_list(ch):
     for b in ch["blocks"]:
         if b.kind == "verse":
             for ln in b.lines: yield b, ln
+        elif b.kind == "list":
+            for it in b.items: yield b, it
+        elif b.kind == "table":
+            if b.caption: yield b, b.caption
+            for row in b.rows:
+                for cell in row: yield b, cell
+        elif b.kind == "figure": yield b, b.caption
         else: yield b, b.runs
+
+PART_KINDS = {   # folded title -> (epub:type, ARIA role, landmark label)
+    "preface": ("preface", "doc-preface", "Preface"), "foreword": ("foreword", "doc-foreword", "Foreword"), "introduction": ("introduction", "doc-introduction", None),
+    "acknowledgments": ("acknowledgments", "doc-acknowledgments", "Acknowledgments"), "acknowledgements": ("acknowledgments", "doc-acknowledgments", "Acknowledgments"),
+    "bibliography": ("bibliography", "doc-bibliography", "Bibliography"), "references": ("bibliography", "doc-bibliography", "Bibliography"), "workscited": ("bibliography", "doc-bibliography", "Bibliography"),
+    "index": ("index", "doc-index", "Index"), "glossary": ("glossary", "doc-glossary", "Glossary"), "afterword": ("afterword", "doc-afterword", None), "epilogue": ("epilogue", "doc-epilogue", None),
+    "prologue": ("prologue", "doc-prologue", None), "conclusion": ("conclusion", "doc-conclusion", None), "dedication": ("dedication", "doc-dedication", "Dedication"),
+}
+def part_kind(ch):
+    """What a part of the book is, from how it was recognised or from its title: (epub:type, ARIA role or None, landmark label or None)."""
+    t = ch.get("type")
+    if t == "titlepage": return ("titlepage", None, "Title page")
+    if t == "copyright-page": return ("copyright-page", None, "Copyright")
+    if t == "dedication": return ("dedication", "doc-dedication", "Dedication")
+    f = fold(ch["title"])
+    if f in PART_KINDS: return PART_KINDS[f]
+    if is_notes(ch): return ("endnotes", "doc-endnotes", "Notes")
+    if re.fullmatch(r"appendix[ivxlc\d]{0,4}|appendi(x|ces).{0,40}", f) and f.startswith("append"): return ("appendix", "doc-appendix", None)
+    return ("chapter", "doc-chapter", None)
+
+COPYRIGHT_SIGNS = (r"©|\bcopyright\b", r"all rights reserved", r"\bisbn\b", r"library of congress|cataloguing in publication|cataloging-in-publication|cataloging in publication|british library",
+                   r"\bprinted in\b", r"first published|published by|first edition")
+def front_matter(pages, title_page=None, first=16):
+    """Recognise the title page, the copyright page and a dedication among the first pages. Returns {page index: kind}.
+
+    The copyright page is the first early page with two or more of the usual signs (the © sign or the word, "all rights
+    reserved", an ISBN, a library's cataloguing note, where it was printed, who published it). A dedication is a page of a
+    few words soon after it that opens "For", "To", "In memory of" or "Dedicated to".
+    """
+    out = {}; order = sorted(pages)[:first]
+    if title_page is not None: out[title_page] = "titlepage"
+    cp = None
+    for i in order:
+        t = " ".join(" ".join(w["t"] for w in l["words"]) for l in pages[i][0]).lower()
+        if i != title_page and sum(1 for sign in COPYRIGHT_SIGNS if re.search(sign, t)) >= 2: cp = i; out[i] = "copyright-page"; break
+    for i in order:
+        if i in out or (title_page is not None and i <= title_page) or (cp is not None and i < cp): continue
+        lines = pages[i][0]; t = " ".join(" ".join(w["t"] for w in l["words"]) for l in lines).strip()
+        if 1 <= len(lines) <= 5 and 2 <= len(t.split()) <= 30 and re.match(r"(for|to|in memory of|in memoriam|dedicated to)\b", t, re.I) and not re.search(r"contents", t, re.I): out[i] = "dedication"; break
+    return out
 
 def is_notes(ch): return fold(ch["title"]) in ("notes", "endnotes", "notestothetext") or fold(ch["title"]).startswith("notes")
 

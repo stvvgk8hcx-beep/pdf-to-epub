@@ -124,6 +124,63 @@ class Book:
             for k, ws in enumerate(lines):
                 s.need(); s.justified(ws, LEFT + (0 if k == 0 else 14), RIGHT, s.y, size=8, last=(k == len(lines) - 1)); s.y += 11
             s.truth["endnotes"] += 1
+    # ---- lists, tables, pictures
+    def bullets(s, n=4, tag="b"):
+        """A bulleted list with a hanging indent. Every second item runs on to more lines."""
+        for k in range(n):
+            marker = f"{tag}{k + 1:02d}"; s.truth["markers"].append(marker)
+            lines = s.wrap(marker + " " + (s.paragraph(2) if k % 2 else s.sentence(5)), RIGHT - LEFT - 28)
+            for j, ws in enumerate(lines):
+                s.need()
+                if j == 0: s.text(LEFT + 14, s.y, "\x95", BODY)        # this byte is the bullet in the built-in font
+                s.justified(ws, LEFT + 28, RIGHT, s.y, last=True); s.y += LEAD
+        s.truth.setdefault("lists", []).append(("ul", n)); s.y += 6
+    def numbered(s, n=5, tag="n"):
+        for k in range(n):
+            marker = f"{tag}{k + 1:02d}"; s.truth["markers"].append(marker)
+            lines = s.wrap(marker + " " + (s.sentence(6) if k % 2 else s.paragraph(2)), RIGHT - LEFT - 28)
+            for j, ws in enumerate(lines):
+                s.need()
+                if j == 0: s.text(LEFT + 14, s.y, f"{k + 1}.", BODY)
+                s.justified(ws, LEFT + 28, RIGHT, s.y, last=True); s.y += LEAD
+        s.truth.setdefault("lists", []).append(("ol", n)); s.y += 6
+    def table(s, rows=5, cols=3, ruled=True, bold_head=True, caption=None, tag="t", empty=None):
+        """A table: a header row of words, then rows with a word in the first column and numbers in the others."""
+        s.need(rows + 4); xs = [LEFT + 10 + k * (RIGHT - LEFT - 20) / cols for k in range(cols)]; right = RIGHT - 10
+        if caption: s.text(LEFT + 10, s.y, caption, 9); s.y += LEAD + 2
+        if ruled: s.page.draw_line((LEFT + 10, s.y - 10), (right, s.y - 10), width=0.6)
+        cells = []; head = [f"{tag}h{k + 1} {s.rng.choice(WORDS)}" for k in range(cols)]
+        for k, t in enumerate(head): s.text(xs[k], s.y, t, BODY, "tibo" if bold_head else "tiro")
+        s.y += LEAD
+        if ruled: s.page.draw_line((LEFT + 10, s.y - 10), (right, s.y - 10), width=0.4)
+        for r in range(rows):
+            row = [f"{tag}{r + 1}1 {s.rng.choice(WORDS)}"] + [str(s.rng.randint(10, 9999)) for k in range(1, cols)]
+            if empty == (r, len(row) - 2): row[-2] = ""                                # a cell left empty, as real tables have
+            cells.append(row)
+            for k, t in enumerate(row):
+                if t: s.text(xs[k], s.y, t, BODY)
+            s.y += LEAD
+        if ruled: s.page.draw_line((LEFT + 10, s.y - 10), (right, s.y - 10), width=0.6)
+        s.truth.setdefault("tables", []).append(dict(rows=rows, cols=cols, head=head, cells=cells, caption=caption)); s.y += LEAD
+    def columns_of_words(s, rows=6, tag="w"):
+        """Words set in two aligned columns with no rules and no header. It may be a table or not: the converter must not guess."""
+        s.need(rows + 1)
+        for r in range(rows):
+            a, b = f"{tag}{r + 1}a", f"{tag}{r + 1}b"; s.truth["markers"] += [a, b]
+            s.text(LEFT + 14, s.y, a + " " + s.rng.choice(WORDS), BODY); s.text(LEFT + 170, s.y, b + " " + s.rng.choice(WORDS), BODY); s.y += LEAD
+        s.truth.setdefault("unsure_pages", []).append(s.n); s.y += LEAD
+    def picture(s, caption=None, w=200, h=110):
+        """A picture made here from coloured blocks (no file is read), with a caption under it if one is given."""
+        s.need(int(h / LEAD) + 4)
+        pm = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h)); pm.clear_with(235)
+        for k in range(6): pm.set_rect(pymupdf.IRect(10 + 30 * k, 10 + s.rng.randint(0, 60), 30 + 30 * k, h - 10), (s.rng.randint(0, 200), s.rng.randint(0, 200), s.rng.randint(0, 200)))
+        x0 = (W - w) / 2; s.page.insert_image(pymupdf.Rect(x0, s.y, x0 + w, s.y + h), pixmap=pm); s.y += h + 12
+        if caption: s.text(W / 2 - s.width(caption, 8.5) / 2, s.y, caption, 8.5); s.y += LEAD
+        s.truth.setdefault("pictures", []).append(dict(page=s.n, caption=caption)); s.y += LEAD
+    def drawing(s, caption):
+        """A figure drawn with lines, which is not a stored picture, and its caption."""
+        s.need(9); s.page.draw_rect(pymupdf.Rect(150, s.y, 280, s.y + 70), width=0.8); s.page.draw_line((150, s.y), (280, s.y + 70)); s.y += 82
+        s.text(W / 2 - s.width(caption, 8.5) / 2, s.y, caption, 8.5); s.y += 2 * LEAD; s.truth.setdefault("lone_captions", []).append(s.n)
     def save(s, path): s.flush_notes(); s.doc.save(path); return s.truth
 
 def simple_book(path, starts=None):
@@ -160,7 +217,52 @@ def notes_book(path):
     b.endnotes(notes)
     return b.save(path)
 
+def features_book(path, starts=None):
+    """Title page, copyright page, dedication, contents, then chapters with lists, tables and pictures."""
+    if starts is None:
+        import tempfile
+        starts = features_book(os.path.join(tempfile.mkdtemp(), "draft.pdf"), starts={})["starts"]
+    b = Book(3); b.offset = None
+    b.new_page(opening=True, label=None); b.text(96, 280, "THINGS IN ROWS", 24); b.text(170, 340, "Odo Sample", 15); b.text(150, 560, "Imaginary Press", 9)
+    b.new_page(opening=True, label=None)
+    for k, t in enumerate(["Copyright \u00a9 2026 Odo Sample", "All rights reserved.", "First published by Imaginary Press.", "ISBN 000-0-00-000000-0", "Printed in a made-up place."]): b.text(LEFT, 420 + 12 * k, t, 8)
+    b.new_page(opening=True, label=None); b.text(150, 250, "For Mira and Tomas", 11, "tiit")
+    b.offset = 3
+    names = ["Lists of Things", "Tables of Things", "Pictures of Things"]
+    b.contents([(t, starts.get(t, "0")) for t in names])
+    b.title(names[0])
+    for p in range(3): b.para(marker=f"a{p + 1:02d}")
+    b.bullets(4)
+    for p in range(2): b.para(marker=f"a{p + 4:02d}")
+    b.numbered(5)
+    for p in range(3): b.para(marker=f"a{p + 6:02d}")
+    b.title(names[1])
+    for p in range(2): b.para(marker=f"c{p + 1:02d}")
+    b.table(rows=5, cols=3, ruled=True, bold_head=True, caption="Table 1. Counts of made-up things", tag="t")
+    for p in range(2): b.para(marker=f"c{p + 3:02d}")
+    b.table(rows=4, cols=4, ruled=False, bold_head=True, tag="u", empty=(2, 2))
+    for p in range(2): b.para(marker=f"c{p + 5:02d}")
+    b.new_page(); b.para(marker="c07"); b.columns_of_words(6); b.para(marker="c08")
+    b.title(names[2])
+    for p in range(2): b.para(marker=f"d{p + 1:02d}")
+    b.picture("Figure 1. Coloured blocks of several heights")
+    for p in range(2): b.para(marker=f"d{p + 3:02d}")
+    b.picture(None)
+    b.para(marker="d05")
+    b.new_page(); b.para(marker="d06"); b.drawing("Figure 3. A box with a line across it"); b.para(marker="d07")
+    return b.save(path)
+
+def broken_font_book(path):
+    """A few pages where some letters come out of the PDF as characters with no meaning, as a broken font gives."""
+    b = Book(4); b.offset = 0; b.title("Broken Letters"); n = 0
+    for p in range(14):
+        text = b.paragraph(4)
+        if p % 2 == 0: text = text.replace("e", "\x01", 6); n += 6
+        b.para(text=f"x{p + 1:02d} " + text); b.truth["markers"].append(f"x{p + 1:02d}")
+    b.truth["broken"] = n
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))
