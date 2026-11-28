@@ -2,6 +2,25 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.2 (2026-11-28)
+
+- Section titles set in small capitals a little larger than the text are now second-level headings. They were plain paragraphs or verse lines, so a screen reader could not jump to them.
+- The rule: every word in small capitals, type from 1.1 to under 1.18 times the body size, space above and below. A title over two or three lines is one heading. It never starts a new part, even first on its page.
+- The size test for ordinary type is where it was.
+- Fixed: a page marker straight before small capitals swallowed the words after it. The marker is empty again and the words keep their small capitals.
+- 60 tests: 25 basic, 35 on made-up books.
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: 41 more headings (55 to 96 second-level). No run of two or more small-capital words is left in a paragraph (39 before). Contents 91 to 92 of 94 matched, 87 to 92 on the page the book gives. Warnings 10 to 9. Parts 39, unchanged. 98.09% and 97.85%, unchanged. Three page markers that had words inside them are empty again.
+- Philosophy sourcebook: one page marker in the front matter that had words inside it is empty again. Nothing else moved.
+- Verse with endnotes, scan, verse and essays: nothing moved. Every page of the two text books is the same as 0.6.1.
+- EPUBCheck: 0 messages on all five.
+
+Not done
+- "Chronological table" and "Other thematic groupings" in the special-fonts book still have no heading found.
+- Reading lists under these titles are still set as verse lines, as before.
+- The second line of a two-line title gets a capital on its first word even when it is a small word.
+
 ## 0.6.1 (2026-11-27)
 
 - Small capitals are now ordinary lower-case letters in the text, shown as small capitals by the stylesheet (`font-variant: small-caps`). In 0.6.0 they were capital letters in a smaller size, which a screen reader may spell out letter by letter.

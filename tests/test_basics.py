@@ -196,6 +196,43 @@ def test_table_rows_are_placed_by_the_columns_already_known():
     assert layout.by_bands(LN("house", 140, 300), bands, 3, 10, tabs[0]["rows"])[1]                         # a word standing in the second column goes there
     assert layout.by_bands(LN("the old river and a garden", 90, 300), bands, 3, 10, tabs[0]["rows"]) is None   # a line across the columns is not a row
 
+def test_small_capital_titles_a_little_over_body_size_are_second_level_headings():
+    import collections
+    from pdf2epub import auto
+    body = "the old river is in the garden today and the house is modern again"
+    def SC(text, y, h=11.7):
+        l = LN(text, 40, y, h=h)
+        for w in l["words"]: w["sc"] = True
+        return l
+    def page(spec):                                    # (kind, text, space above): lines set down the page
+        out = []; y = 60
+        for kind, t, above in spec:
+            y += above
+            out.append(LN(t, 40, y) if kind == "p" else SC(t, y, 10 if kind == "sc-body" else 11.7) if kind.startswith("sc") else LN(t, 40, y, h=11.7))
+        return out
+    first = [("p", body, 14)] * 4 + [("sc", "garden and river", 30), ("p", body, 20)] + [("p", body, 14)] * 3           + [("sc", "other houses of the old", 30), ("sc", "river and garden", 12), ("p", body, 20)] + [("p", body, 14)] * 3           + [("sc-body", "modern house", 30), ("p", body, 20)] + [("p", body, 14)] * 2 + [("sc", "old garden", 14), ("p", body, 14)] + [("p", body, 14)] * 2           + [("big", "River today", 30), ("p", body, 20)] + [("p", body, 14)] * 3
+    second = [("sc", "house and garden", 14), ("p", body, 20)] + [("p", body, 14)] * 6
+    third = page([("p", body, 14)] * 5)                # an entry that runs on, set in from the margin, with a title straight after it
+    y = third[-1]["y"]; third += [LN(body, 62, y + 14), LN("river", 62, y + 28), SC("old river", y + 58), LN(body, 40, y + 78)] + [LN(body, 40, y + 92 + 14 * k) for k in range(4)]
+    pages = {0: (page(first), (400, 700)), 1: (page(second), (400, 700)), 2: (third, (400, 700))}
+    chapters, bh = auto.build_blocks(pages, {}, auto.Hyphenator(), collections.Counter())
+    text = lambda b: "".join(t for t, st in b.runs if "pb" not in st)
+    blocks = [b for c in chapters for b in c["blocks"]]
+    heads = [text(b) for b in blocks if b.kind == "h2"]
+    assert heads == ["Garden and River", "Other Houses of the Old River and Garden", "House and Garden", "Old River"], heads     # a title over two lines is one heading
+    assert len(chapters) == 1 and not [b for b in blocks if b.kind == "h1"], [c["title"] for c in chapters]         # a title first on its page does not open a new part
+    paras = " ".join(text(b) for b in blocks if b.kind == "p")
+    assert "modern house" in paras                     # small capitals at body size: not a title
+    assert "old garden" in paras                       # no space round it: not a title
+    assert "River today" in paras                      # the size test for ordinary type is where it was
+    assert all("sc" in st for b in blocks if b.kind == "h2" for t, st in b.runs if t.strip() and "pb" not in st)
+    runon = [b for b in blocks if b.kind == "verse"]
+    assert len(runon) == 1 and len(runon[0].lines) == 1, [len(b.lines) for b in runon]      # the title at the margin shows the second line is set in: it runs on from the first
+    top = auto.runs_html([b for b in blocks if b.kind == "h2"][2].runs, dict(pages=[], seen=set(), file=""))
+    assert top == '<span epub:type="pagebreak" role="doc-pagebreak" id="pg2" aria-label=" Page 2. "></span><span class="sc">House and Garden</span>', top   # the page marker stays empty
+    ln = auto.runs_html([["12", frozenset({"ln"})], ["river", frozenset({"sc"})], [" ", frozenset()], ["garden", frozenset({"sc"})]], dict(pages=[], seen=set(), file=""))
+    assert ln == ' <span class="ln">12</span><span class="sc">river garden</span>', ln
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

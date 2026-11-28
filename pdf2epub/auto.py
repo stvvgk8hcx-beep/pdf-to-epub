@@ -388,7 +388,22 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         if i in extent and len(lines) < 6:                     # a table took most of the page: its margins are still the page's margins, or a heading above it is not seen as centred
             Lm = min(Lm, extent[i][0]); R = max(R, extent[i][1])
         centre = (Lm + R) / 2
+        def sc_line(q):                                         # a line all in small capitals, in type a little over the body's but under the size test below
+            l = lines[q]; al = [w for w in l["words"] if re.search(r"[A-Za-z]", w["t"])]
+            return bool(al) and all(w.get("sc") for w in al) and 1.1 * bh <= l["h"] < 1.18 * bh and len(l["words"]) <= 12 and sum(len(re.sub(r"[^A-Za-z]", "", w["t"])) for w in al) >= 3
+        def sc_title(k):
+            """The first line of the small-capital title that line k is in, or None. Such a title is one to three lines set close together, with space above and below."""
+            if kind in ("copyright-page", "dedication") or not sc_line(k): return None
+            near = lambda q: sc_line(q) and sc_line(q + 1) and abs(lines[q]["h"] - lines[q + 1]["h"]) < 0.05 * bh and lines[q + 1]["y"] - lines[q]["yb"] <= 0.6 * bh
+            a = z = k
+            while a > 0 and near(a - 1): a -= 1
+            while z + 1 < len(lines) and near(z): z += 1
+            above = a == 0 or lines[a]["y"] - lines[a - 1]["yb"] > 0.6 * bh
+            below = z + 1 >= len(lines) or lines[z + 1]["y"] - lines[z]["yb"] > 0.6 * bh
+            return a if (above and below and z - a <= 2) else None
         def heading(k, l):
+            return ordinary(k, l) or (2 if sc_title(k) is not None else 0)      # a small-capital title is always second level: first on its page, it still does not open a new part
+        def ordinary(k, l):
             t = " ".join(w["t"] for w in l["words"]); letters = re.sub(r"[^A-Za-z]", "", t)
             if not letters or len(t.split()) > 12 or kind in ("copyright-page", "dedication"): return 0
             big = l["h"] >= 1.18 * bh
@@ -396,7 +411,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             small_caps = all(w.get("sc") for w in l["words"] if re.search(r"[A-Za-z]", w["t"]))      # a line all in small capitals counts as a line in capitals
             caps = (letters.isupper() or small_caps) and len(letters) >= 3
             alone = (k + 1 >= len(lines) or lines[k + 1]["y"] - l["yb"] > 0.6 * bh)
-            if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(heading(j, lines[j]) for j in range(k))) else 2
+            if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(ordinary(j, lines[j]) for j in range(k))) else 2
             return 0
         ind = [l["x0"] - Lm for l in lines]; vflag = [False] * len(lines)
         hang = sum(1 for x in ind if x < -0.5 * bh) >= 3            # notes and bibliographies: first line out, the rest in
@@ -478,7 +493,11 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                         cur_ch["blocks"][-1].runs += [[" ", frozenset()]] + line_runs(l); cur_ch["title"] += " " + t; continue
                     new_chapter(t, "titlepage" if kind == "titlepage" and not any(c.get("type") == "titlepage" for c in chapters) else None)
                 elif cur_ch is None: new_chapter("Front matter")
+                sc0 = sc_title(k)
+                if sc0 is not None and sc0 < k and cur_ch["blocks"] and cur_ch["blocks"][-1].kind == "h2" and getattr(cur_ch["blocks"][-1], "sc_title", None) == (i, sc0):
+                    cur_ch["blocks"][-1].runs += [[" ", frozenset()]] + line_runs(l); continue      # the second line of a small-capital title
                 b = Block("h1" if hd == 1 else "h2"); b.page = i
+                if hd == 2 and sc0 is not None: b.sc_title = (i, sc0)
                 if not placed: b.runs.append(list(pbrun)); placed = True
                 b.runs += line_runs(l); cur_ch["blocks"].append(b); cur = None; continue
             if cur_ch is None: new_chapter("Front matter")
@@ -487,7 +506,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 while a > 0 and vflag[a - 1]: a -= 1
                 z = k
                 while z + 1 < len(lines) and vflag[z + 1]: z += 1
-                base = min(lines[m]["x0"] for m in range(a, z + 1))
+                base = min([lines[m]["x0"] for m in range(a, z + 1)] + [lines[m]["x0"] for m in (a - 1, z + 1) if 0 <= m < len(lines) and sc_title(m) is not None])   # a small-capital title next to these lines stands at their margin
                 stanza = k > a and lines[k]["yb"] - lines[k - 1]["yb"] > 1.5 * pitch0
                 if stanza or not (cur is not None and cur.kind == "verse" and (k > a or k == 0)):
                     cur = Block("verse"); cur_ch["blocks"].append(cur)
@@ -541,7 +560,12 @@ def runs_html(runs, ctx):
         if "sup" in st: o.append(f"<sup>{e}</sup>"); continue
         if "sc" in st: e = f'<span class="sc">{e}</span>'
         o.append(f"<i>{e}</i>" if "i" in st else e)
-    return ell(re.sub(r'</span>( ?)<span class="sc">', r"\1", re.sub(r"</i>( ?)<i>", r"\1", "".join(o))))
+    s = re.sub(r"</i>( ?)<i>", r"\1", "".join(o))
+    while True:                                              # small-capital words side by side are one run. Only a small-capital span is joined on: a page marker or a line number before it keeps its own closing tag
+        s2 = re.sub(r'(<span class="sc">[^<]*)</span>( ?)<span class="sc">', r"\1\2", s)
+        if s2 == s: break
+        s = s2
+    return ell(s)
 
 CSS = """@namespace epub "http://www.idpf.org/2007/ops";
 body { margin: 0 5%; line-height: 1.5; text-align: left; -webkit-hyphens: manual; hyphens: manual; }
