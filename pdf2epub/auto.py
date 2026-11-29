@@ -433,6 +433,26 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         entries = len(nums) >= 3 and sum(1 for a, b in zip(nums, nums[1:]) if b == a + 1) >= 0.6 * (len(nums) - 1)
         if entries: report["numbered_entry_pages"] += 1
         if in_contents: hang = False; entries = False
+        # a page of entries with hanging indents where most entries fit one line (an index, a list of works): the entry lines are then the
+        # commonest left edge, so the test above does not see it. Its shape: lines set in a little always follow a full line (prose sets a line
+        # in after a paragraph's short last line), and many lines at the margin open with a capital after a short line or after a line set in
+        shape = False
+        if not (hang or entries or in_contents) and len(lines) >= 10:
+            at = lambda q: abs(ind[q]) < 0.4 * bh
+            inn = lambda q: 0.5 * bh <= ind[q] < 1.6 * bh
+            pairs = [q for q in range(1, len(lines)) if abs(lines[q]["h"] - lines[q - 1]["h"]) < 0.05 * bh]        # two lines in the same type
+            ran = lambda q: lines[q - 1]["x1"] > R - 2 * bh                                                        # the line above fills the measure
+            turned = sum(1 for q in pairs if inn(q) and ran(q)); stray = sum(1 for q in pairs if inn(q) and not ran(q))
+            opened = sum(1 for q in pairs if at(q) and lines[q]["words"][0]["t"][:1].isupper() and (not ran(q) or inn(q - 1)))
+            fit = sum(1 for q in pairs if at(q) or inn(q)); n_ = len(lines) - 1
+            shape = turned >= 3 and stray == 0 and opened >= 0.3 * n_ and fit >= 0.9 * n_
+        # the entries are the lines in the page's commonest type. A few lines of the chapter's text in body type, a heading or a quotation can share
+        # the page: lines in another type are read as on any other page, and a change of type between two lines starts a new paragraph
+        ent = [False] * len(lines)
+        if shape:
+            report["pages_of_entries_found_by_shape"] += 1; report.setdefault("_entry_pages", []).append(i)
+            own = collections.Counter(round(l["h"], 2) for l in lines).most_common(1)[0][0]
+            ent = [abs(l["h"] - own) < 0.03 * own for l in lines]
         k = len(lines) if (hang or entries or in_contents) else 0
         while k < len(lines):
             j = k
@@ -458,6 +478,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             if n_short >= 3 and n_short >= 0.75 * (j - k + 1):
                 for m in range(k, j + 1): vflag[m] = True
             k = j + 1
+        if shape: vflag = [v and not e for v, e in zip(vflag, ent)]      # short entries are not verse; lines in another type keep what was found
         pitches = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
         pitch0 = pitches[len(pitches) // 4] if pitches else bh * 1.4
         notes_part = cur_ch is not None and structure_fold(cur_ch["title"]).startswith(("notes", "endnotes"))
@@ -468,7 +489,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         if leaving and not (heading(0, lines[0]) == 1 and not vflag[0] and not role[0]): new_chapter("Front matter")
         leaving = False
         goes_on = cur is not None and cur.kind == "p" and not role[0] and not vflag[0] and not heading(0, lines[0]) and not in_contents and not entries \
-                  and not (ind[0] < -0.5 * bh if hang else ind[0] > 0.75 * bh)
+                  and not (ind[0] < 0.4 * bh if ent[0] else ind[0] < -0.5 * bh if hang else ind[0] > 0.75 * bh)
         fresh0 = not goes_on and heading(0, lines[0]) != 1      # a chapter title comes first: its picture belongs under it, not at the end of the chapter before
         nest = [cur] if (cur is not None and cur.kind == "list") else []
         for k, l in enumerate(lines):
@@ -528,10 +549,13 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 else: cur.lines.append(line_runs(l))
                 continue
             new = (ind[k] < -0.5 * bh if hang else ind[k] > 0.75 * bh) or cur is None or cur.kind != "p"
+            if ent[k]: new = ind[k] < 0.4 * bh or cur is None or cur.kind != "p"     # each line at the margin is an entry; a line set in is its turnover
             if in_contents: new = True                      # one contents entry per line
             if entries: new = opens[k] is not None or cur is None or cur.kind != "p" or (not hang and ind[k] > 0.75 * bh and opens[k] is None and k > 0 and lines[k - 1]["x1"] < R - 2 * bh)
             if not new and k > 0 and lines[k]["y"] - lines[k - 1]["yb"] > 1.1 * bh and lines[k - 1]["x1"] < R - 2 * bh: new = True     # blank line between paragraphs
-            if new and k > 0 and cur is not None and cur.kind == "p" and not in_contents and not role[k - 1] and not vflag[k - 1]:
+            turn = shape and k > 0 and ent[k] != ent[k - 1]                           # the type changes here: text above a list, or a list above text
+            if turn: new = True
+            if new and not turn and k > 0 and cur is not None and cur.kind == "p" and not in_contents and not role[k - 1] and not vflag[k - 1]:
                 # the line above runs to the right margin and stops inside a word, and this line carries the word on: whatever its indent, it is the same paragraph
                 a = lines[k - 1]
                 if re.search(r"[^\W\d_]{2}-$", a["words"][-1]["t"]) and l["words"][0]["t"][:1].islower() and a["x1"] > R - 2 * bh \
@@ -545,7 +569,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                    and 0 < l["yb"] - a["yb"] <= 1.5 * pitch0 and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
                     new = False; report["paragraphs_kept_whole_at_the_outer_margin"] += 1
             if new:
-                cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
+                cur = Block("p", "hang" if (hang or ent[k]) else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
             H.append(cur.runs, line_runs(l))
         if not placed and cur_ch is not None:
@@ -844,6 +868,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     front = structure.front_matter(pages, title_page)
     touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
     chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
+    entry_pages = report.pop("_entry_pages", [])
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
@@ -980,6 +1005,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
+    if entry_pages: log(f"{now()} paragraphs: {len(entry_pages)} pages read as entries with hanging indents from their shape (most entries fit one line): each line at the margin opens an entry. PDF pages {', '.join(str(q + 1) for q in entry_pages)}")
     jar = epubcheck_jar()
     if jar:
         import subprocess, shutil

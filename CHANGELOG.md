@@ -2,6 +2,29 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.9 (2026-11-28)
+
+- An index or a list of works where most entries fit one line is now one paragraph per entry. Until now the tool saw hanging indents only when most lines of a page were set in. On a page where most entries fit one line it is the other way round: the entry lines are the commonest left edge and the few turnover lines are set in. Such a page was read as plain text, so no line at the margin opened a paragraph, each entry ran on into the next, and a paragraph started at every turnover line. Short entries in a row came out as verse.
+- The page test: at least 10 lines, not already read as hanging, numbered entries or contents. Three or more lines set in a little, every one of them after a line that fills the measure, none after a short line. Three lines in ten or more open with a capital at the margin after a short line or a turnover. Nine in ten stand at the margin or at the turnover indent.
+- On such a page a line at the margin opens an entry, a line set in belongs to the entry above, and no line of the list is verse. The entries get the hanging-indent style.
+- Only the lines in the page's commonest type size are entries. Some of these pages open with a few lines of the chapter's text in body type, above a list in smaller type. Those lines are read as on any other page, and a change of type between two lines starts a new paragraph. A first version without this was built and undone the same day: it cut that text into a paragraph a line.
+- A word broken at the right margin still keeps its line in the paragraph above, as since 0.6.4.
+- The log names the pages read this way.
+- 75 tests: 31 basic, 44 on made-up books. The new made-up book has an index over two pages, three kinds of verse and a page of plain paragraphs that must stay as they are, and two pages with text in body type above and under a list in smaller type. The new tests fail with the rule off, and with any one of four guards taken out.
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: 13 index pages. False breaks 620 to 498. Breaks the same as the hand-checked copy 2,385 to 2,443. Missed 473 to 419. Paragraphs 2,843 to 3,021. Lines read as verse 1,005 to 918: short index entries.
+- Verse with endnotes, and the scan: no page fits. Every number the same.
+- Verse and essays: 2 pages, paragraphs 1,392 to 1,400. Philosophy sourcebook: 7 pages, paragraphs 1,839 to 1,856, lines read as verse 866 to 858. Neither has a hand-checked copy. Counted line by line with the rule on and off: no paragraph starts in lower case after a full line with no stop, none of the 20 lines in another type on those pages changed, and no line changed on any page the rule does not fire on.
+- Words, both percentages, parts, contents, notes linked and every warning line are the same in all five. EPUBCheck: 0 messages on all five. Page markers with text inside: 0.
+- Page by page against 0.6.8: three text books have the same words on every page, in the same order. The special-fonts book differs by one word on one page: a word that was in two pieces is whole.
+- Ace by DAISY 1.4.6 was run on the five books as they were before this change, for the first time on the markup added since 0.5.0: no violation in any file.
+
+Not done
+- Ace was not run again on the books after this change. No new kind of markup is written.
+- Text in body type on these pages was checked by count, not read. Whether it was right before is not known; it is the same as before.
+- 498 false breaks are left in the special-fonts book. The largest kind, 228, is still lines set in from the margin that are read as verse lines one by one.
+
 ## 0.6.8 (2026-11-28)
 
 - Running text at the margin is no longer cut into one paragraph per line on pages with a passage set in. When most lines of a page start further in than the rest, the page is read as hanging indents: every line at the outer margin opens an entry. That is right for a bibliography. It is wrong for a page where the lines set in are a long quoted passage and the lines at the margin are the text itself. There each line of the text became its own paragraph, and a screen reader announced a new paragraph at every line.

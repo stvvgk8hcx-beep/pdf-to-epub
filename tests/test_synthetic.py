@@ -101,7 +101,7 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin", "index"): assert convert(name)["res"]["lines_lost"] == 0
 
 def test_glyph_names_greek_letters_are_read_from_the_names_the_font_gives_them():
     r = convert("glyph_names"); t = r["truth"]; body = " ".join(r["bodies"].values())
@@ -143,6 +143,44 @@ def test_margin_entries_with_hanging_indents_stay_apart():
         mine = [p for p in paras if re.search(r"\b" + tag + r"\b", p)]
         assert len(mine) == 1 and len(re.findall(r"\br\d\d\b", mine[0])) == 1, (tag, [p[:14] for p in paras])
     assert r["res"]["hanging_indent_pages"] == 2, r["res"]["hanging_indent_pages"]          # both pages are judged hanging: the rule has to tell them apart
+
+def test_index_each_entry_is_its_own_paragraph():
+    r = convert("index"); t = r["truth"]; paras = paragraphs_of(r)
+    for tag in t["index_entries"]:
+        mine = [p for p in paras if re.search(r"\b" + tag + r"\b", p)]
+        assert len(mine) == 1 and len(re.findall(r"\bx\d\d\b", mine[0])) == 1, (tag, [p[:14] for p in paras])       # one entry, one paragraph
+        assert mine[0].endswith(t["index_ends"][tag]), (tag, mine[0][-20:])                                           # with its turnover lines
+    assert r["res"].get("pages_of_entries_found_by_shape", 0) == t["index_pages"], r["res"].get("pages_of_entries_found_by_shape", 0)
+
+def test_index_a_turnover_at_the_top_of_a_page_and_an_entry_after_a_full_line():
+    r = convert("index"); t = r["truth"]; body = " ".join(r["bodies"].values())
+    blocks = re.findall(r"<p[^>]*>.*?</p>", body, re.S)
+    over = [x for x in blocks if re.search(r"\b" + t["index_straddle"] + r"\b", strip(x))]
+    assert len(over) == 1 and "doc-pagebreak" in over[0] and strip(over[0]).endswith(t["index_ends"][t["index_straddle"]]), [x[:60] for x in over]
+    after = [strip(x) for x in blocks if re.search(r"\b" + t["index_after_full"] + r"\b", strip(x))]
+    assert len(after) == 1 and after[0].startswith("van "), after                                                    # lower case after a full line: still an entry
+    assert sum(1 for x in blocks if re.search(r"\bx\d\d\b", strip(x)) and 'class="hang"' not in x.split(">", 1)[0]) == 0
+
+def test_index_verse_with_turnovers_and_prose_beside_long_lines_are_not_entries():
+    r = convert("index"); t = r["truth"]; paras = paragraphs_of(r)
+    for title, want in t["verse_pages"].items():
+        verse = [r["bodies"][f] for f, name in r["toc"] if name == title]
+        assert len(verse) == 1 and verse[0].count('class="vl"') == want and 'class="hang"' not in verse[0], (title, len(verse), verse and verse[0].count('class="vl"'), want)
+    for first, last in t["plain_paras"]:
+        mine = [p for p in paras if re.match(first + r"\b", p)]
+        assert len(mine) == 1 and mine[0].endswith(last) and len(re.findall(r"\bg\d\d\b", mine[0])) == 1, (first, [p[:12] for p in paras])
+
+def test_index_text_in_body_type_above_a_list_in_smaller_type_stays_one_paragraph():
+    r = convert("index"); t = r["truth"]; body = " ".join(r["bodies"].values())
+    blocks = re.findall(r"<p[^>]*>.*?</p>", body, re.S)
+    for first, last in t["mixed_prose"] + [t["mixed_tail"]]:
+        mine = [x for x in blocks if re.search(first + "|" + last, strip(x))]
+        assert len(mine) == 1 and first in strip(mine[0]) and strip(mine[0]).endswith(last), (first, [strip(x)[:16] for x in mine])       # whole, and it stops where the list starts
+        assert not re.search("k[0-9][0-9]", strip(mine[0])) and 'class="hang"' not in mine[0].split(">", 1)[0], mine[0][:60]
+    for tag in t["mixed_entries"]:
+        mine = [x for x in blocks if tag in strip(x)]
+        assert len(mine) == 1 and len(re.findall("k[0-9][0-9]", strip(mine[0]))) == 1 and strip(mine[0]).endswith(t["mixed_ends"][tag]), (tag, [strip(x)[:16] for x in mine])
+        assert 'class="hang"' in mine[0].split(">", 1)[0], mine[0][:60]
 
 def test_features_paragraphs_and_list_items_are_whole_and_in_order():
     r = convert("features"); found = re.findall(r"\b(?:[abcdn]\d{2}|w\d[ab])\b", r["text"])

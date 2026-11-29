@@ -381,7 +381,128 @@ def margin_book(path):
     b.truth["entries"] = entries
     return b.save(path)
 
+def index_book(path):
+    """An index over two pages: most entries fit one line, so the entry lines are the commonest left edge and the turnover lines are the
+    few set in. Each entry is its own paragraph, also the one whose turnover opens the second page, and the entry in lower case that
+    follows an entry of one full line. Then two pages that must stay as they are: verse whose long lines turn over, with refrain lines
+    set in as well; verse with no line set in; verse with refrain lines set far in; and prose paragraphs with no indent above a few long lines that turn over."""
+    b = Book(9); b.offset = 0; width = RIGHT - LEFT; IN = 12
+    low = lambda n: " ".join(b.rng.choice(SMALL) if k % 3 == 1 else b.rng.choice(WORDS) for k in range(n))
+    nums = lambda: ", ".join(str(b.rng.randint(1, 300)) for _ in range(b.rng.randint(1, 3)))
+    def wrap(text):                                             # the first line has the whole measure, the lines after it are set in
+        lines = []; cur = []
+        for w in text.split():
+            if cur and b.width(" ".join(cur + [w]), BODY) > width - (IN if lines else 0): lines.append(cur); cur = []
+            cur.append(w)
+        return lines + [cur]
+    def draw(lines):
+        for k, ws in enumerate(lines):
+            if b.y + LEAD > b.foot_y: b.new_page(label="")
+            b.justified(ws, LEFT + (IN if k else 0), RIGHT, b.y, last=(k == len(lines) - 1)); b.y += LEAD
+    b.title("Names Listed"); entries = []; ends = {}; first_page = b.n; i = 0
+    def entry(first, want, full=False):
+        tag = f"x{len(entries) + 1:02d}"; end = f"y{len(entries) + 1:02d}"
+        if full:                                                # one line that fills the measure, with no full stop
+            ws = [first, tag]
+            while b.width(" ".join(ws + ["umbrella", end]), BODY) < width: ws.append(b.rng.choice(WORDS))
+            ws.append(end); assert b.width(" ".join(ws), BODY) > width - 5 * BODY
+            if b.y + LEAD > b.foot_y: b.new_page(label="")
+            b.justified(ws, LEFT, RIGHT, b.y); b.y += LEAD
+        else:
+            n = 0 if want == 1 else 6
+            while True:
+                lines = wrap(f"{first} {tag} {low(n)}, {nums()} {end}" if n else f"{first} {tag}, {nums()} {end}")
+                if len(lines) >= want: break
+                n += 1
+            assert len(lines) == want and b.width(" ".join(lines[-1]), BODY) < width - IN - 4 * BODY, (want, lines)
+            draw(lines)
+        entries.append(tag); ends[tag] = end
+    while b.n == first_page or b.y < b.foot_y - 5 * LEAD:
+        first = WORDS[(7 * i) % len(WORDS)].capitalize(); left = int((b.foot_y - b.y) // LEAD); i += 1
+        if b.n == first_page and left == 1: b.truth["index_straddle"] = f"x{len(entries) + 1:02d}"; entry(first, 2)      # its turnover opens the next page
+        elif i == 8: entry(first, 1, full=True); b.truth["index_after_full"] = f"x{len(entries) + 1:02d}"; entry("van", 1)
+        elif i % 11 == 5 and left > 3: entry(first, 3)
+        elif i % 4 == 1 and left > 2: entry(first, 2)
+        else: entry(first, 1)
+    assert "index_straddle" in b.truth and b.n == first_page + 1
+    b.truth["index_entries"] = entries; b.truth["index_ends"] = ends; b.truth["index_pages"] = 2
+    def stanzas(title, kinds, refrain_in):
+        b.title(title); count = 0
+        for st in range(3):
+            for kind in kinds: line(kind, refrain_in); count += 1
+            b.y += LEAD
+        b.truth.setdefault("verse_pages", {})[title] = count
+    def line(kind, refrain_in):
+        if kind == "long":
+            ws = [b.rng.choice(WORDS).capitalize()]
+            while len(wrap(" ".join(ws))) < 2 or len(wrap(" ".join(ws))[-1]) < 2: ws.append(b.rng.choice(SMALL) if len(ws) % 3 == 1 else b.rng.choice(WORDS))
+            lines = wrap(" ".join(ws)); assert len(lines) == 2
+            b.justified(lines[0], LEFT, RIGHT, b.y); b.y += LEAD; b.text(LEFT + IN, b.y, " ".join(lines[1]), BODY); b.y += LEAD
+        else:
+            b.text(LEFT + (refrain_in if kind == "refrain" else 0), b.y, b.sentence(b.rng.randint(4, 6)), BODY); b.y += LEAD
+    # verse that has the look of entries in one way or another, and must stay verse
+    stanzas("Long Lines", ("short", "long", "short", "refrain", "short"), IN)          # long lines turn over; a refrain is set in the same way after a short line
+    stanzas("Short Lines", ("short",) * 5, 0)                                          # every line at the margin with a capital, nothing turns over
+    stanzas("Deep Lines", ("short", "long", "short", "refrain", "short"), 40)          # long lines turn over; the refrains stand far in
+    b.title("Mixed Page"); plain = []                           # paragraphs with no indent and a blank line between them, then four long lines that turn over
+    for p in range(3):
+        body = low(60).split()
+        while True:                                             # the last line must stop well short of the margin
+            lines = b.wrap(f"g{p + 1:02d} {' '.join(body)} w{p + 1:02d}.", width)
+            if b.width(" ".join(lines[-1]), BODY) < width - 4 * BODY: break
+            body.append(b.rng.choice(WORDS))
+        assert len(lines) >= 5 and b.width(" ".join(lines[-1]), BODY) < width - 4 * BODY, lines[-1]
+        for k, ws in enumerate(lines): b.justified(ws, LEFT, RIGHT, b.y, last=(k == len(lines) - 1)); b.y += LEAD
+        b.y += LEAD; plain.append((f"g{p + 1:02d}", f"w{p + 1:02d}."))
+    for q in range(4):
+        ws = [b.rng.choice(WORDS).capitalize()]
+        while len(wrap(" ".join(ws))) < 2 or len(wrap(" ".join(ws))[-1]) < 2: ws.append(b.rng.choice(SMALL) if len(ws) % 3 == 1 else b.rng.choice(WORDS))
+        lines = wrap(" ".join(ws)); b.justified(lines[0], LEFT, RIGHT, b.y); b.y += LEAD; b.text(LEFT + IN, b.y, " ".join(lines[1]), BODY); b.y += LEAD
+    b.truth["plain_paras"] = plain
+    # a few lines of the chapter's text in body type, then a list of works in smaller type with hanging indents: the text is one paragraph
+    # and not an entry a line, the list is an entry a paragraph. On the second such page the last line of the text fills the measure,
+    # and two more lines of text in body type stand under the list: they are a paragraph of their own, not the end of the last entry
+    SM, SLEAD = 9.3, 13; mixed = []; ends2 = {}; prose = []
+    def wrap_small(text):
+        lines = []; cur = []
+        for w in text.split():
+            if cur and b.width(" ".join(cur + [w]), SM) > width - (IN if lines else 0): lines.append(cur); cur = []
+            cur.append(w)
+        return lines + [cur]
+    def text_then_list(title, n, short_last, count, tail):
+        b.title(title); p = len(prose) + 1
+        for k in range(n):
+            ws = [f"q{p:02d}"] if k == 0 else [b.rng.choice(WORDS)]            # every line after the first opens in lower case
+            if k == n - 1 and short_last:
+                ws += [b.rng.choice(SMALL), b.rng.choice(WORDS), f"v{p:02d},"]; b.justified(ws, LEFT, RIGHT, b.y, last=True)
+            else:
+                tail = [f"v{p:02d},"] if k == n - 1 else []
+                while b.width(" ".join(ws + ["umbrella"] + tail), BODY) < width: ws.append(b.rng.choice(SMALL) if len(ws) % 3 == 1 else b.rng.choice(WORDS))
+                ws += tail; assert b.width(" ".join(ws), BODY) > width - 5 * BODY
+                b.justified(ws, LEFT, RIGHT, b.y)
+            b.y += LEAD
+        prose.append((f"q{p:02d}", f"v{p:02d},"))
+        for e in range(count):
+            tag = f"k{len(mixed) + 1:02d}"; end = f"m{len(mixed) + 1:02d}"; first = WORDS[(5 * e + 3 * p) % len(WORDS)].capitalize()
+            want = 2 if e % 3 == 1 else 1; extra = 0 if want == 1 else 6
+            while True:
+                lines = wrap_small(f"{first} {tag} {low(extra)}, {nums()} {end}" if extra else f"{first} {tag}, {nums()} {end}")
+                if len(lines) >= want: break
+                extra += 1
+            assert len(lines) == want and b.width(" ".join(lines[-1]), SM) < width - IN - 4 * BODY, (want, lines)
+            for k, ws in enumerate(lines): b.justified(ws, LEFT + (IN if k else 0), RIGHT, b.y, size=SM, last=(k == len(lines) - 1)); b.y += SLEAD
+            mixed.append(tag); ends2[tag] = end
+        if tail:
+            ws = ["j01"]
+            while b.width(" ".join(ws + ["umbrella"]), BODY) < width: ws.append(b.rng.choice(SMALL) if len(ws) % 3 == 1 else b.rng.choice(WORDS))
+            b.justified(ws, LEFT, RIGHT, b.y); b.y += LEAD
+            b.justified([b.rng.choice(WORDS), b.rng.choice(SMALL), b.rng.choice(WORDS), "n01."], LEFT, RIGHT, b.y, last=True); b.y += LEAD
+            b.truth["mixed_tail"] = ("j01", "n01.")
+    text_then_list("Works Read", 4, True, 14, False); text_then_list("Works Cited", 3, False, 20, True)
+    b.truth["mixed_prose"] = prose; b.truth["mixed_entries"] = mixed; b.truth["mixed_ends"] = ends2; b.truth["index_pages"] += 2
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book)): print(name, fn(os.path.join(out, name)))
