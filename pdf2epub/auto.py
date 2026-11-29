@@ -51,6 +51,8 @@ def text_layer_lines(page, i, stats=None):
 
     A space is only believed when the letters either side of it are actually apart: some PDFs put a space
     after every ligature (fi, fl, ff, ft) with no gap at all, which would break the word in two.
+    The other way round too: a ligature glyph with a word space after it on the page and no space stored
+    ends its word.
     """
     out = []
     for ln in core.page_lines(page):
@@ -78,6 +80,9 @@ def text_layer_lines(page, i, stats=None):
         for k, c in enumerate(cs):
             if c.c.strip():
                 if cur and c.x0 - cur[-1].x1 > 0.9 * cur[-1].size and not is_sup(c): close()      # far apart: separate words (page numbers, columns)
+                if cur and cur[-1].c in core.LIG and c.c.isalpha() and abs(c.size - cur[-1].size) < 0.05 * cur[-1].size and c.x0 - cur[-1].x1 >= 0.15 * cur[-1].size:
+                    close()                                # a ligature glyph, then a word space on the page with no space stored: two words
+                    if stats is not None: stats["spaces_restored_after_a_ligature"] += 1
                 if cur and c.c.isalnum() and c.font != cur[-1].font and (fontmap.fix(cur[-1].c, cur[-1].font) or ("", ""))[0].isdigit(): close()   # a number in the figures font, then text in another font: a line number set against the first word
                 if cur and is_sup(c) != is_sup(cur[-1]):
                     close()
@@ -954,6 +959,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if use_text:
         log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
+    if report["spaces_restored_after_a_ligature"]: log(f"{now()} text layer: {report['spaces_restored_after_a_ligature']} spaces put back after a ligature, where the PDF stores no space but the next word stands apart")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     jar = epubcheck_jar()
     if jar:

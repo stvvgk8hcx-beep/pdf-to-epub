@@ -2,6 +2,24 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.5 (2026-11-28)
+
+- Two words are no longer run together after an "ff" ligature. One book stores no space after a word that ends in "ff": the next word stands a word space away on the page, but the file has nothing between them. "Off" and the word after it came out as one word, and a screen reader said it that way.
+- The rule: after a ligature stored as one character, a letter of the same size that stands 0.15 of the type size or more away starts a new word. Measured in the special-fonts book: inside a word the gap after "f" or "ff" is under 0.15 (7,228 places), and a word space is 0.2 or more. Nothing lies between.
+- Only ligature characters are touched. An ordinary letter followed by the same gap is left as it was.
+- The log says how many spaces were put back.
+- 63 tests: 28 basic, 35 on made-up books.
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: 98.10% to 98.23% of the hand-checked text, 97.88% to 97.94% the other way. 104 spaces put back on 48 pages, 173,474 words to 173,578.
+- Philosophy sourcebook: 1 space put back, 157,173 words to 157,174.
+- Verse with endnotes, verse and essays, scan: nothing moved.
+- Page by page against 0.6.4: 49 pages differ in the four text books, and every difference is one word becoming two after "ff" (105 words). No page changed its reading order. Paragraphs, headings and page markers are the same in number.
+- Parts, contents, notes linked and warnings unchanged in all five. EPUBCheck: 0 messages on all five.
+
+Not done
+- In the philosophy sourcebook 4 pairs of ordinary letters stand 0.7 of the type size apart with no space stored. Not looked into.
+
 ## 0.6.4 (2026-11-28)
 
 - A word broken at the end of a line is no longer left in two paragraphs. When a line runs to the right margin and stops inside a word ("gar-"), and the next line carries the word on in lower case, that line stays in the same paragraph whatever its indent. Before, a set-in line or a line at the margin of a page of hanging entries opened a new paragraph, and a screen reader said the two halves as two words.

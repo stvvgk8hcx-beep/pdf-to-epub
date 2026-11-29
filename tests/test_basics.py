@@ -284,6 +284,29 @@ def test_a_word_broken_at_the_right_margin_does_not_end_its_paragraph():
     assert len(paras) == 5 + 4, len(paras)
     assert report["paragraphs_kept_whole_at_a_broken_word"] == 2, report
 
+def test_a_gap_after_a_ligature_glyph_is_a_space_even_when_none_is_stored():
+    import collections
+    from pdf2epub import auto
+    chars = []; x = [40.0]
+    def put(c, w, dx=0.0):
+        x[0] += dx; chars.append(dict(c=c, bbox=(x[0], 100, x[0] + w, 110), origin=(x[0], 108))); x[0] += w
+    def word(t, dx=0.0):
+        x[0] += dx
+        for c in t: put(c, 5)
+    word("sto"); put("ﬀ", 6); word("und", dx=2.5)             # no space is stored, but the next word stands a word space away
+    put(" ", 2.5); word("sta"); put("ﬀ", 6); word("en")       # the same glyph inside a word: nothing between
+    put(" ", 2.5); word("mu"); put("ﬀ", 6); word("er", dx=1.0)   # a little air after the glyph is not a space
+    put(" ", 2.5); word("kam"); word("ora", dx=2.5)                # an ordinary letter, then the same gap: left as it was
+    put(" ", 2.5); word("lo"); put("ﬁ", 5); put(" ", 2.5); word("rin")   # a stored space after a ligature is still one space
+    class Page:
+        def get_text(self, kind): return dict(blocks=[dict(lines=[dict(dir=(1, 0), spans=[dict(size=10, font="Test-Regular", chars=chars)])])])
+    stats = collections.Counter()
+    lines = auto.text_layer_lines(Page(), 0, stats)
+    got = [w["t"] for w in lines[0]["words"]]
+    assert got == ["stoff", "und", "staffen", "muffer", "kamora", "lofi", "rin"], got
+    assert stats["spaces_restored_after_a_ligature"] == 1, stats
+    assert stats["phantom_spaces_removed"] == 0, stats
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
