@@ -50,7 +50,7 @@ def text_layer_lines(page, i, stats=None):
     """Words from the PDF's own text, keeping the file's character order.
 
     A space is only believed when the letters either side of it are actually apart: some PDFs put a space
-    after every ligature (fi, fl, ff) with no gap at all, which would break the word in two.
+    after every ligature (fi, fl, ff, ft) with no gap at all, which would break the word in two.
     """
     out = []
     for ln in core.page_lines(page):
@@ -84,6 +84,8 @@ def text_layer_lines(page, i, stats=None):
                     if is_sup(c) and words: words[-1]["glue"] = True          # the number follows this word with no space
                 cur.append(c); continue
             prev = cur[-1] if cur else None
+            if prev is not None and len(cur) > 1 and prev.c.isalpha() and cur[-2].c.isalpha() and prev.x1 - prev.x0 < 0.01 * prev.size <= cur[-2].x1 - cur[-2].x0:
+                prev = cur[-2]                             # a ligature stored as one wide letter and one with no width (ft): the wide one is where the glyph ends
             nxt = next((x for x in cs[k + 1:] if x.c.strip()), None)
             if prev is not None and nxt is not None and nxt.x0 - prev.x1 < 0.08 * prev.size and nxt.x0 >= prev.x0:
                 if stats is not None: stats["phantom_spaces_removed"] += 1
@@ -941,7 +943,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if flags:
         from . import review
         review.write(flags, pngs, os.path.join(work, "review.html"), os.path.join(work, "corrections.csv"), res)
-    broken = sum(1 for a, b in zip(kept, kept[1:]) if a.lower().strip("‘“(") in ("fi", "fl", "ff", "ffi", "ffl") or (re.fullmatch(r"[A-Za-z]*(fi|fl|ff)", a) and not H.in_en(a) and H.in_en(a + b.strip(".,;:!?’”)"))))
+    broken = sum(1 for a, b in zip(kept, kept[1:]) if a.lower().strip("‘“(") in ("fi", "fl", "ff", "ffi", "ffl") or (re.fullmatch(r"[A-Za-z]*(fi|fl|ff|ft)", a) and not H.in_en(a) and H.in_en(a + b.strip(".,;:!?’”)"))))
     res["broken_ligature_words"] = broken
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if use_text:

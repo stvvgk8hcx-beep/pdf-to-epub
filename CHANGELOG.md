@@ -2,6 +2,23 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.3 (2026-11-28)
+
+- Words are no longer cut in two after an "ft" ligature. Two books from one publisher store the ligature as an "f" that carries the whole width, a "t" with no width, and then a space that is not on the page. "After" came out as "aft er", and a screen reader said it that way.
+- The rule: when the letter before a space has no width and follows a letter that has, the gap is measured from the wider one. The threshold is the one already used for fi, fl and ff. A real space after "ft" is kept. An accent with no width is not a ligature and its space is kept.
+- The count of words that still look broken at a ligature knows "ft" now. It only sees a split whose first piece is not a word, so it would not have caught "aft er".
+- 61 tests: 26 basic, 35 on made-up books.
+
+Measured before and after on all five books, same machine, same day
+- Verse with endnotes: 98.16% to 98.38% of the hand-checked text, 98.61% to 99.06% the other way. 172 false spaces removed (1,024 to 1,196). Parts, contents, notes linked and warnings unchanged.
+- Verse and essays (no hand-checked copy): 278 false spaces removed (1,394 to 1,672), 101,372 words to 101,094. Parts, contents, notes linked and warnings unchanged.
+- Page by page against 0.6.2: in both books every changed page differs only by two pieces after "ft" becoming one word (163 and 235 in the text that is kept), plus one hyphenated word at a line end that is now whole.
+- Special fonts, scan, philosophy sourcebook: nothing moved. Every page of the two text books is the same as 0.6.2.
+- EPUBCheck: 0 messages on all five.
+
+Not done
+- Words hyphenated across a page turn or a picture stay in two pieces (14 in the verse-with-endnotes book, 36 in the special-fonts book).
+
 ## 0.6.2 (2026-11-28)
 
 - Section titles set in small capitals a little larger than the text are now second-level headings. They were plain paragraphs or verse lines, so a screen reader could not jump to them.

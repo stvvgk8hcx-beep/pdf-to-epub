@@ -233,6 +233,27 @@ def test_small_capital_titles_a_little_over_body_size_are_second_level_headings(
     ln = auto.runs_html([["12", frozenset({"ln"})], ["river", frozenset({"sc"})], [" ", frozenset()], ["garden", frozenset({"sc"})]], dict(pages=[], seen=set(), file=""))
     assert ln == ' <span class="ln">12</span><span class="sc">river garden</span>', ln
 
+def test_a_false_space_after_a_ligature_whose_second_letter_has_no_width_is_removed():
+    import collections
+    from pdf2epub import auto
+    chars = []; x = [40.0]
+    def put(c, w, dx=0.0):
+        x[0] += dx; chars.append(dict(c=c, bbox=(x[0], 100, x[0] + w, 110), origin=(x[0], 108))); x[0] += w
+    def word(t, dx=0.0):
+        x[0] += dx
+        for c in t: put(c, 5)
+    def lig(a, b): put(a, 8); put(b, 0)                       # one glyph for both letters: the first carries its width, the second has none
+    word("dri"); lig("f", "t"); put(" ", 2.5); word("ing", dx=-3.5)        # a space is stored, but the next letter stands against the ligature
+    put(" ", 2.5); word("lo"); lig("f", "t"); put(" ", 2.5); word("und")   # a real space after the same pair
+    put(" ", 2.5); word("ka"); put("´", 0, dx=-3); x[0] += 3; put(" ", 0.5); word("mo")   # an accent with no width is not a ligature: its space stays
+    class Page:
+        def get_text(self, kind): return dict(blocks=[dict(lines=[dict(dir=(1, 0), spans=[dict(size=10, font="Test-Regular", chars=chars)])])])
+    stats = collections.Counter()
+    lines = auto.text_layer_lines(Page(), 0, stats)
+    got = [w["t"] for w in lines[0]["words"]]
+    assert got == ["drifting", "loft", "und", "ka´", "mo"], got
+    assert stats["phantom_spaces_removed"] == 1, stats
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
