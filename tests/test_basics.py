@@ -339,6 +339,36 @@ def test_a_breathing_with_no_width_joins_the_letter_it_is_set_on():
     got = [w["t"] for w in auto.text_layer_lines(Page(), 0, stats)[0]["words"]]
     assert got[0] == A + LEN + T and stats["characters_read_from_glyph_names"] == 0, [ascii(w) for w in got]
 
+def test_the_benchmark_counts_paragraph_breaks_against_the_trusted_copy():
+    import os, tempfile, zipfile
+    from pdf2epub import bench
+    def book(path, body):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("OEBPS/content.opf", '<package><manifest><item id="nav" href="nav.xhtml"/><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="nav"/><itemref idref="c1"/></spine></package>')
+            z.writestr("OEBPS/nav.xhtml", "<html><body><p>nav words here</p><p>that must not count</p></body></html>")
+            z.writestr("OEBPS/c1.xhtml", "<html><head><title>x</title></head><body>" + body + "</body></html>")
+    with tempfile.TemporaryDirectory() as d:
+        a, g = os.path.join(d, "a.epub"), os.path.join(d, "g.epub")
+        book(a, '<h1>Vorna Tisk</h1>'
+                '<p>morv taln esk pudo</p>'                                         # the copy runs on here: a false break
+                '<p class="hang">rilm sote whab <i>kendu</i><sup><a href="#n3">3</a></sup></p>'      # a raised number at a break is not a word of the break
+                '<p>cray lumo dest gant ilo fesh urb nolt</p>'                      # the copy breaks after "ilo": a missed break
+                '<p>harn zzep</p>'                                                  # the copy has another word here: counted as neither
+                '<p><span role="doc-pagebreak" id="p2"></span>quil amsto verd</p>')
+        book(g, '<h1>Vorna Tisk</h1>'
+                '<p>morv taln esk pudo rilm sote whab kendu<sup>7</sup></p>'
+                '<div>cray lumo dest gant ilo</div>'
+                '<p>fesh urb<br/>nolt</p>'                                          # a line break is not a paragraph break
+                '<p>harn zzop quil amsto verd</p>')
+        assert [len(b) for b in bench.blocks(a)] == [2, 4, 4, 8, 2, 3], bench.blocks(a)
+        assert bench.blocks(g)[3] == ["fesh", "urb", "nolt"], bench.blocks(g)
+        said = []; r = bench.compare(a, g, log=said.append)
+        assert (r["breaks_auto"], r["breaks_gold"], r["breaks_same"], r["breaks_false"], r["breaks_missed"]) == (5, 4, 2, 1, 1), r
+        assert r["auto_words"] == 24 and r["gold_words"] == 24 and r["matched"] == 22, r        # the word count is as before: raised numbers are words there
+        assert len(said) == 2 and "1 false" in said[1] and "1 missed" in said[1], said
+        r = bench.compare(a, a, log=lambda *x: None)
+        assert (r["breaks_same"], r["breaks_false"], r["breaks_missed"]) == (5, 0, 0), r
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -2,6 +2,27 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.7 (2026-11-28)
+
+- The benchmark counts paragraph breaks. Until now it compared words only, so a paragraph cut in two in the middle of a sentence cost nothing, and a rule that mended or broke paragraphs could not be measured. No book converts differently in this version: it is the measure, not a fix.
+- A break is the place between two blocks (paragraphs, headings, list items, table cells, verse lines). It is named by the two words before it and the two after it. Raised note numbers are left out, and a line break inside a block is not a break.
+- Three numbers. Same: both books break there. False: the automatic book breaks where the hand-checked one has the same four words running on. Missed: the other way round. A break whose four words are not in the other book cannot be judged and is counted as neither.
+- False is the number to trust. Missed also counts places where the hand-checked copy only marks the text up in smaller pieces, such as a glossary term and its definition.
+- `bench` prints them on a second line. It takes under a second; the word comparison is unchanged.
+- 69 tests: 31 basic, 38 on made-up books. The new one fails with raised numbers kept, with paragraphs not counted as blocks, and with line breaks counted as breaks.
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: 3,893 breaks, 2,383 the same as the hand-checked copy, 780 false, 472 missed.
+- Verse with endnotes: 2,739 breaks, 2,298 the same, 170 false, 137 missed.
+- Scan: 813 breaks, 419 the same, 103 false, 14 missed.
+- Every other number is the same in all five: words, both percentages, parts, contents, notes linked, every warning line. EPUBCheck: 0 messages on all five.
+- Page by page against 0.6.6: all four text books identical on every page.
+
+Not done
+- The 1,053 false breaks themselves. In the special-fonts book 228 are between two lines taken for verse and 202 between two hanging paragraphs.
+- The two books with no hand-checked copy get no break numbers.
+- In the special-fonts book 730 of the tool's breaks are in none of the three counts: the words next to them differ from the copy's.
+
 ## 0.6.6 (2026-11-28)
 
 - Accented Greek is read from the names the font gives its own glyphs. One book sets its Greek in a font whose map to Unicode has the plain letters and leaves out every accented one, the breathings and the sigma that ends a word. Those came out as "�", as stray spaces that cut words in two, or as wrong Latin letters and digits inside Greek words. Only the first kind was counted.
