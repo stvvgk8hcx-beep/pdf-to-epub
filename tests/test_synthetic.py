@@ -101,7 +101,28 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "tables", "broken_font"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names"): assert convert(name)["res"]["lines_lost"] == 0
+
+def test_glyph_names_greek_letters_are_read_from_the_names_the_font_gives_them():
+    r = convert("glyph_names"); t = r["truth"]; body = " ".join(r["bodies"].values())
+    words = [w for w in r["text"].split() if any("Ͱ" <= c <= "Ͽ" or "ἀ" <= c <= "῿" for c in w)]
+    assert words == t["greek"] * t["greek_lines"], words
+    assert "�" not in body and "\x03" not in body
+    assert r["res"]["characters_read_from_glyph_names"] == t["from_names"], r["res"]["characters_read_from_glyph_names"]
+    assert not r["res"].get("unmapped_characters") and not check_of(r, "characters:")
+    c = check_of(r, "fonts:")
+    assert c and c[0][0] == "ok" and str(t["from_names"]) in c[0][1] and "names" in c[0][1], c
+    assert all(m in r["text"] for m in t["markers"])
+
+def test_glyph_names_an_unknown_name_and_a_code_the_font_maps_itself_are_left_alone():
+    r = convert("glyph_names"); t = r["truth"]
+    assert r["text"].count("Hῳ") == t["greek_lines"]            # "Zorblax" is no letter: its code stays what the PDF gives
+    assert r["text"].count("Qς") == t["greek_lines"]            # code 66 has a character in that font's own map: kept, though its name is known
+
+def test_difficulty_score_reads_glyph_names_like_the_converter():
+    from pdf2epub import scan
+    sc = scan.scan(convert("glyph_names")["pdf"], log=lambda *a: None)
+    assert not [p for p in sc["parts"] if p[1] == "characters with no meaning"], sc["parts"]
 
 def strip(x): return html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
 def check_of(r, start): return [x for x in r["res"]["checks"] if x[1].startswith(start)]

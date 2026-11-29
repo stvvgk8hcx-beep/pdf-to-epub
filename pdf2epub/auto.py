@@ -21,7 +21,7 @@ footnotes -> write the EPUB -> check that every word that came in went out -> wr
 """
 import os, re, sys, csv, json, html, uuid, base64, io, datetime, statistics, collections
 import pymupdf
-from . import core, ocr, vote, layout, fontmap
+from . import core, ocr, vote, layout, fontmap, glyphnames
 from .core import Hyphenator, write_epub, XHEAD, esc
 
 def now(): return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -54,13 +54,17 @@ def text_layer_lines(page, i, stats=None):
     The other way round too: a ligature glyph with a word space after it on the page and no space stored
     ends its word.
     """
-    out = []
+    out = []; names = stats.get("_glyph_names") if stats is not None else None
     for ln in core.page_lines(page):
         words = []; cur = []; cs = ln.chars
         def flush():
             if cur:
                 known = [fontmap.fix(ch.c, ch.font) for ch in cur]          # expert fonts: old-style digits and small capitals have a published table
-                t = "".join(k[0] if k else core.LIG.get(ch.c, ch.c) for k, ch in zip(known, cur))
+                own = [ch.c for ch in cur]
+                named = sum(1 for ch in cur if ch.c in names.get(ch.font, ())) if names else 0
+                if named:                                  # Greek read from the font's own glyph names: a breathing with no width joins its letter
+                    own = glyphnames.settle(cur, names); stats["characters_read_from_glyph_names"] += named; stats.setdefault("_named_pages", set()).add(i)
+                t = "".join(k[0] if k else core.LIG.get(c, c) for k, c in zip(known, own))
                 if any(known) and stats is not None: stats["characters_given_real_letters"] += sum(1 for k in known if k); stats.setdefault("_mapped_pages", set()).add(i)
                 bad = sum(1 for ch in t if core.is_unmapped(ch))
                 if bad:                                    # glyphs the PDF gives no real character for
@@ -661,6 +665,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     n = len(doc); H = Hyphenator()
     if n == 0: raise SystemExit("This PDF has no pages.")
     report = collections.Counter(); pages = {}; flags = []; pngs = {}; reread = {}; differ = {}
+    named_fonts = glyphnames.apply(doc)                      # before any page is read: Greek glyphs the PDF names but gives no character for
     use_text = has_text_layer(doc) and not force_ocr
     fixes = collections.defaultdict(dict)
     if corrections and os.path.exists(corrections):
@@ -668,10 +673,12 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             fixes[r["page"].strip()][r["find"]] = r["replace"]
     log(f"{now()} {n} pages, source: {'text layer' if use_text else 'OCR'}")
     if use_text:
+        if named_fonts: report["_glyph_names"] = named_fonts
         for i in range(n):
             try: pages[i] = (text_layer_lines(doc[i], i, report), (doc[i].rect.width, doc[i].rect.height))
             except Exception as e:                           # one damaged page must not stop the whole book
                 pages[i] = ([], (doc[i].rect.width, doc[i].rect.height)); report["pages_that_could_not_be_read"] += 1
+        report.pop("_glyph_names", None)
         voter = None
     else:
         if not ocr.have_tesseract(): raise SystemExit("This PDF has no text layer and Tesseract is not installed. Install Tesseract, then run again.")
@@ -838,6 +845,9 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     unmapped = report.pop("_unmapped_pages", {}); bad_pages = sorted(unmapped); mapped_pages = report.pop("_mapped_pages", set())
     if report["characters_given_real_letters"]:
         checks.append(("ok", f"fonts: {report['characters_given_real_letters']} old-style digits and small capitals on {len(mapped_pages)} pages were given their real letters, from the published table for expert fonts"))
+    named_pages = report.pop("_named_pages", set())
+    if report["characters_read_from_glyph_names"]:
+        checks.append(("ok", f"fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings on {len(named_pages)} pages were read from the names the font gives its glyphs, where the PDF gives them no character"))
     for q in bad_pages: risk[q].append(f"{unmapped[q]} characters with no meaning")
     for q, r_ in reread.items():
         if r_ < 0.85: risk[q].append(f"second reading agrees on only {r_ * 100:.0f}% of words")
@@ -960,6 +970,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if use_text:
         log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
     if report["spaces_restored_after_a_ligature"]: log(f"{now()} text layer: {report['spaces_restored_after_a_ligature']} spaces put back after a ligature, where the PDF stores no space but the next word stands apart")
+    if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     jar = epubcheck_jar()
     if jar:

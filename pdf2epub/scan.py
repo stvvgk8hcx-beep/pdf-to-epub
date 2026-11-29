@@ -22,6 +22,8 @@ from . import ocr
 def scan(pdf, sample=10, log=print):
     pymupdf.TOOLS.mupdf_display_errors(False)
     doc = pymupdf.open(pdf); n = len(doc)
+    from . import glyphnames
+    glyphnames.apply(doc)                                   # the converter reads Greek from the font's glyph names; count the same way
     idx = sorted(set(int(k * (n - 1) / max(1, sample - 1)) for k in range(sample))) if n > 1 else [0]
     idx = [i for i in idx if 0 < i < n - 1] or idx          # covers tell us little
     parts = []                                              # (points, what, detail)

@@ -9,7 +9,7 @@ How each step is judged: `bench` against hand-checked EPUBs. A change that lower
 
 ## 0.3.x Text PDFs without profiles
 - Rebuild spaces from letter positions (run-together and split words). Biggest loss in 0.2.
-- Font mapping for private-use characters: done in 0.6 for expert fonts, from the published table. Other fonts are still only counted.
+- Font mapping for private-use characters: done in 0.6 for expert fonts, from the published table. Done in 0.6.6 for Greek fonts that name their glyphs. Other fonts are still only counted.
 - Notes: find markers (numbers, asterisks) and link them to the note text both ways.
 - Keep small-type notes in place instead of moving them to the end of the part.
 - Benchmark target: all three test books above 97%.

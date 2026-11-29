@@ -310,7 +310,39 @@ def broken_font_book(path):
     b.truth["broken"] = n
     return b.save(path)
 
+GLYPH_NAMES = "3/iotagrave 65/alpha/epsilonlenisacute/sigmaalt/omegaiota/lenis/Alpha/tau/Zorblax/etaasperiota/omicrongrave"
+def glyph_names_book(path):
+    """Prose, and on each page a line set in two fonts that name their glyphs as Greek letters and give most of them no character.
+    The letters drawn are Latin ones; only the names in the fonts' encodings say Greek. One font has a breathing with no width
+    (code 69), the other already maps one of the named codes (66) to a letter of its own, which must be kept."""
+    b = Book(6); b.offset = 0; b.title("Named Letters"); lines = 0
+    for p in range(8):
+        b.para(text=f"y{p + 1:02d} " + b.paragraph(4)); b.truth["markers"].append(f"y{p + 1:02d}")
+        if p % 2 == 0:
+            b.need(2); b.text(LEFT, b.y, f"g{p + 1:02d}", BODY)
+            b.text(LEFT + 40, b.y, "GBAC HAEG AJ\x03I HD EFG", BODY, font="cour"); b.text(LEFT + 220, b.y, "BC", BODY, font="helv")
+            b.y += 2 * LEAD; lines += 1
+    done = set()
+    for page in b.doc:
+        for f in page.get_fonts(full=True):
+            if f[0] in done or f[3] not in ("Courier", "Helvetica"): continue
+            done.add(f[0]); b.doc.xref_set_key(f[0], "Encoding", f"<</Type/Encoding/BaseEncoding/WinAnsiEncoding/Differences[{GLYPH_NAMES}]>>")
+            if f[3] == "Courier":
+                b.doc.xref_set_key(f[0], "FirstChar", "0"); b.doc.xref_set_key(f[0], "LastChar", "255")
+                b.doc.xref_set_key(f[0], "Widths", "[" + " ".join("0" if k == 69 else "600" for k in range(256)) + "]")
+            else:
+                x = b.doc.get_new_xref(); b.doc.update_object(x, "<<>>")
+                b.doc.update_stream(x, b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapType 2 def\n1 begincodespacerange\n<00> <ff>\nendcodespacerange\n"
+                                       b"1 beginbfchar\n<42> <0051>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+                b.doc.xref_set_key(f[0], "ToUnicode", f"{x} 0 R")
+    # tau, epsilon with smooth breathing and acute, alpha, final sigma | the unknown name, alpha with the breathing set after it, tau |
+    # alpha, omicron grave, iota grave, eta with rough breathing and iota subscript | the unknown name, omega with iota subscript |
+    # capital alpha with the breathing set before it, tau | the code the font maps itself, final sigma
+    b.truth["greek"] = ["τἔας", "Hἀτ", "αὸὶᾑ", "Hῳ", "Ἀτ", "Qς"]
+    b.truth["greek_lines"] = lines; b.truth["from_names"] = 9 * lines
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book)): print(name, fn(os.path.join(out, name)))

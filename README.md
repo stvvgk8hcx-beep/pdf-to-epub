@@ -13,6 +13,7 @@ I made it because PDFs are hard to read on a phone and with assistive tech.
 - Notes are linked both ways. Two-column pages are read in order.
 - Pictures are placed with their captions, in text PDFs and on scans. Tables and lists come out as real tables and lists. When it cannot tell if something is a table, it keeps the text and tells you the page.
 - Old-style digits and small capitals stored as private characters get their real letters back.
+- Accented Greek the PDF gives no character for is read from the names the font gives its glyphs.
 - The title page, copyright page and dedication are marked for navigation.
 - It lists the pages to look at first, with the reason for each.
 - No AI runs when you use it.

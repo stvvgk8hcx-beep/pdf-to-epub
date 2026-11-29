@@ -307,6 +307,38 @@ def test_a_gap_after_a_ligature_glyph_is_a_space_even_when_none_is_stored():
     assert stats["spaces_restored_after_a_ligature"] == 1, stats
     assert stats["phantom_spaces_removed"] == 0, stats
 
+def test_a_glyph_name_becomes_a_letter_only_when_all_of_it_is_understood():
+    from pdf2epub import glyphnames as g
+    assert g.char("epsilonlenisacute") == "ἔ" and g.char("etaasperiota") == "ᾑ" and g.char("omegaiota") == "ῳ"
+    assert g.char("omicrongrave") == "ὸ" and g.char("Alphalenis") == "Ἀ" and g.char("iotaasperacute") == "ἵ"
+    assert g.char("sigmaalt") == "ς" and g.char("lenis") == "᾿" and g.char("asperacute") == "῞"
+    for name in ("tau", "Alpha", "period", "Zorblax", "subarch", "epsiloniota", "alphaLenis", "alphalenisx", "xalphalenis", "ALPHALENIS", "lenisiota", ""):
+        assert g.char(name) is None, name                       # a plain letter is the PDF library's to read; the rest are not understood, or are no letter
+    assert g.mapped_codes("1 begincodespacerange\n<00><ff>\nendcodespacerange\n2 beginbfrange\n<04><06><03b1>\n<10><10>[<03c7>]\nendbfrange\n1 beginbfchar\n<20> <0020>\nendbfchar") == {4, 5, 6, 16, 32}
+    assert g.mapped_codes("1 beginbfchar\n<0020> <0020>\nendbfchar") is None      # two-byte codes: not a font this is for
+
+def test_a_breathing_with_no_width_joins_the_letter_it_is_set_on():
+    import collections
+    from pdf2epub import auto, glyphnames as g
+    A, E, T, CAP = "α", "ε", "τ", "Α"; LEN, ASPAC = g.char("lenis"), g.char("asperacute")
+    chars = []; x = [40.0]
+    def put(c, w=5.0, back=0.0):
+        chars.append(dict(c=c, bbox=(x[0] - back, 100, x[0] - back + w, 110), origin=(x[0] - back, 108))); x[0] += w
+    put(A); put(LEN, 0, back=2); put(T); put(" ", 2.5)            # after its letter, inside the letter's box
+    put(LEN, 0); put(CAP); put(T); put(" ", 2.5)                  # before a capital, at the capital's left edge
+    put(E); put(ASPAC, 0); put(T); put(" ", 2.5)                  # two marks in one glyph
+    put(T); put(LEN, 0); put(T); put(" ", 2.5)                    # on a consonant: no such letter, so it stays a mark of its own
+    put(A); put(LEN, 3); put(T)                                   # a breathing with a width of its own is not moved
+    class Page:
+        def get_text(self, kind): return dict(blocks=[dict(lines=[dict(dir=(1, 0), spans=[dict(size=10, font="Test-Greek", chars=chars)])])])
+    stats = collections.Counter(); stats["_glyph_names"] = {"Test-Greek": {LEN, ASPAC}}
+    got = [w["t"] for w in auto.text_layer_lines(Page(), 0, stats)[0]["words"]]
+    assert got == ["ἀ" + T, "Ἀ" + T, "ἕ" + T, T + LEN + T, A + LEN + T], [ascii(w) for w in got]
+    assert stats["characters_read_from_glyph_names"] == 5, stats
+    stats = collections.Counter()                                 # the same glyphs in a font whose names were not used: nothing is joined
+    got = [w["t"] for w in auto.text_layer_lines(Page(), 0, stats)[0]["words"]]
+    assert got[0] == A + LEN + T and stats["characters_read_from_glyph_names"] == 0, [ascii(w) for w in got]
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

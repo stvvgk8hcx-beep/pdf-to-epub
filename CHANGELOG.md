@@ -2,6 +2,27 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.6 (2026-11-28)
+
+- Accented Greek is read from the names the font gives its own glyphs. One book sets its Greek in a font whose map to Unicode has the plain letters and leaves out every accented one, the breathings and the sigma that ends a word. Those came out as "�", as stray spaces that cut words in two, or as wrong Latin letters and digits inside Greek words. Only the first kind was counted.
+- The font's encoding still names each glyph: "epsilonlenisacute", "etaasperiota". A name is used only when all of it is understood: a Greek letter, then lenis or asper, then acute or grave, then iota. The letter comes from Python's Unicode tables and must be one character. "sigmaalt" is the final sigma: it stands at a word end 83 times of 84 in that book, and plain sigma stands before another letter 92 times of 93.
+- A breathing set as a glyph of its own, with no width, joins the letter whose box it stands in: the letter before it, or the capital after it.
+- A code the PDF already maps is never changed. A name that is not understood is left as it was. The PDF file is not written to.
+- The difficulty score counts the same way.
+- New file `glyphnames.py`. The log and the checks say how many letters were read this way.
+- 68 tests: 30 basic, 38 on made-up books. The new ones fail with the change switched off.
+
+Measured before and after on all five books, same machine, same day
+- Philosophy sourcebook: characters with no meaning 211 on 16 pages to 88 on 13. 536 Greek letters and breathings read from glyph names on 12 pages. Greek letters in the EPUB 1,988 to 2,476. All 48 breathings joined a letter. 157,174 words to 157,131: pieces of Greek words are whole words now.
+- Special fonts, verse with endnotes, verse and essays, scan: nothing moved.
+- Page by page against 0.6.5: 13 pages differ in the philosophy sourcebook, none in the other three text books. Every word that went was a broken piece of a Greek word or a single stray Latin letter (17); every new word is all Greek. No page changed its reading order. Paragraphs, headings and page markers are the same in number.
+- Parts, contents, notes linked and the other warnings unchanged in all five. EPUBCheck: 0 messages on all five.
+
+Not done
+- The 88 characters left in that book are 77 phonetic marks and 11 mathematical marks. Their fonts name them too ("subarch", "H20902", "H20903"), but those names are in no table I have.
+- A glyph with a name that is not understood and a code of 33 or more still comes out as a Latin character, and is not counted.
+- Only the names seen in this one font are known. A circumflex or a diaeresis would be left alone.
+
 ## 0.6.5 (2026-11-28)
 
 - Two words are no longer run together after an "ff" ligature. One book stores no space after a word that ends in "ff": the next word stands a word space away on the page, but the file has nothing between them. "Off" and the word after it came out as one word, and a screen reader said it that way.
