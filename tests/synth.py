@@ -502,7 +502,75 @@ def index_book(path):
     b.truth["mixed_prose"] = prose; b.truth["mixed_entries"] = mixed; b.truth["mixed_ends"] = ends2; b.truth["index_pages"] += 2
     return b.save(path)
 
+def turnover_book(path):
+    """Verse set in a measure much narrower than the page, so a long line that turns over stops well short of the right margin. The rest of
+    such a line is set in and belongs to the line. Five chapters: lines that turn over; verse where every second line is set in the same
+    way after a line that had room for more (they stay lines of their own); lines set in that are not turnovers (after a full stop, with a
+    capital, after a blank line); text with verse quoted in smaller type, whose lines turn over too; and centred verse, where a line under the longest line starts further in."""
+    b = Book(11); b.offset = 0; VW, IN = 200, 14; n = [0]; tags = {}; apart = []
+    low = lambda k: [b.rng.choice(SMALL) if q % 3 == 1 else b.rng.choice(WORDS) for q in range(k)]
+    def tag(title): n[0] += 1; tags[title].append(f"t{n[0]:02d}"); return tags[title][-1]
+    def filled(last, nxt, size=BODY):                           # a line that ends in the word given and fills the measure: the word that comes next does not fit
+        ws = [b.rng.choice(WORDS).capitalize()]
+        for _ in range(80):
+            w = b.rng.choice(SMALL) if len(ws) % 3 == 1 else b.rng.choice(WORDS)
+            if b.width(" ".join(ws + [w, last]), size) <= VW: ws.append(w)
+        ws.append(last); assert b.width(" ".join(ws), size) <= VW < b.width(" ".join(ws + [nxt]), size) and len(ws) >= 4, ws
+        return " ".join(ws)
+    def short(title, x=LEFT, size=BODY, lead=LEAD, cap=True):
+        ws = low(b.rng.randint(2, 3)) + [tag(title)]
+        if cap: ws[0] = ws[0].capitalize()
+        b.text(x, b.y, " ".join(ws), size); b.y += lead; return ws[-1]
+    def long(title, size=BODY, lead=LEAD):                      # a line too long for the measure: its last words go on the next line, set in
+        rest = low(3); last = b.rng.choice(WORDS)
+        b.text(LEFT, b.y, filled(last, rest[0], size), size); b.y += lead; b.text(LEFT + IN, b.y, " ".join(rest + [tag(title)]), size); b.y += lead
+    def set_in(title, first, size=BODY, lead=LEAD, x=LEFT + IN):
+        b.text(x, b.y, " ".join([first] + low(2) + [tag(title)]), size); b.y += lead; apart.append(tags[title][-1])
+    def chapter(title, sentences=3):
+        if tags: assert b.y <= b.foot_y, b.y                 # the chapter before fits its page
+        b.title(title); tags[title] = []; b.para(b.paragraph(sentences)); b.y += LEAD
+    chapter("Narrow Lines")
+    for st in range(3):
+        for kind in ("short", "long", "short", "long"): long("Narrow Lines") if kind == "long" else short("Narrow Lines")
+        if st < 2:                                              # a line set far in under a full line is a line of its own
+            w = b.rng.choice(WORDS); b.text(LEFT, b.y, filled(tag("Narrow Lines"), w), BODY); b.y += LEAD; set_in("Narrow Lines", w, x=LEFT + 30)
+        b.y += LEAD
+    chapter("Second Lines")                                     # couplets: the second line set in, in lower case, after a line that stops early
+    for st in range(3):
+        for c in range(3): short("Second Lines"); apart.append(short("Second Lines", x=LEFT + IN, cap=False))
+        b.y += LEAD
+    long("Second Lines")                                        # one line here does turn over. With second lines set in all over the page nothing says so: it is left in two
+    chapter("Other Lines")
+    for st in range(2):
+        short("Other Lines"); w = b.rng.choice(WORDS)
+        b.text(LEFT, b.y, filled(tag("Other Lines") + ".", w), BODY); b.y += LEAD; set_in("Other Lines", w)                    # the line ends its sentence
+        short("Other Lines")
+        b.text(LEFT, b.y, filled(tag("Other Lines"), w), BODY); b.y += LEAD; set_in("Other Lines", w.capitalize())             # the line set in starts with a capital
+        short("Other Lines")
+        b.text(LEFT, b.y, filled(tag("Other Lines"), w), BODY); b.y += 2 * LEAD; set_in("Other Lines", w)                      # a blank line, then a line set in: the next stanza
+        short("Other Lines"); b.y += LEAD
+    chapter("Quoted Lines"); SM, SLEAD = 8.5, 12               # text in body type, verse in smaller type under it
+    for st in range(3):
+        for kind in ("short", "long", "short", "long"): long("Quoted Lines", SM, SLEAD) if kind == "long" else short("Quoted Lines", size=SM, lead=SLEAD)
+        w = b.rng.choice(WORDS)
+        b.text(LEFT, b.y, filled(tag("Quoted Lines"), w, SM), SM); b.y += LEAD; set_in("Quoted Lines", w)                      # a line in body type set in under a full line in small type
+        b.y += LEAD
+    chapter("Centred Lines", 8); mid = LEFT + 150               # centred verse: a shorter line under the longest one starts further in, and is no turnover
+    def centred(ws): b.text(mid - b.width(" ".join(ws), BODY) / 2, b.y, " ".join(ws), BODY); b.y += LEAD; return mid - b.width(" ".join(ws), BODY) / 2
+    for st in range(3):
+        xs = [centred([b.rng.choice(WORDS).capitalize()] + low(1) + [tag("Centred Lines")]) for _ in range(2)]
+        while True:
+            top = [b.rng.choice(WORDS).capitalize()] + low(5); under = low(4)
+            if 18 <= b.width(" ".join(top + ["t00"]), BODY) - b.width(" ".join(under + ["t00"]), BODY) <= 30: break
+        xa = centred(top + [tag("Centred Lines")]); centred(under + [tag("Centred Lines")]); apart.append(tags["Centred Lines"][-1])
+        xs += [centred([b.rng.choice(WORDS).capitalize()] + low(1) + [tag("Centred Lines")])]
+        assert all(abs(x - xa) > 4 for x in xs), (xa, xs)           # no other line starts where the long one does
+        b.y += LEAD
+    b.truth["turn_tags"] = tags; b.truth["turn_apart"] = apart; assert b.y <= b.foot_y, b.y; b.truth["turn_joined"] = 6 + 6
+    b.truth["turn_left_in_two"] = {"Narrow Lines": 0, "Second Lines": 1, "Other Lines": 0, "Quoted Lines": 0, "Centred Lines": 0}
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book)): print(name, fn(os.path.join(out, name)))

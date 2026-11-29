@@ -2,6 +2,25 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.10 (2026-11-29)
+
+- A long verse line that turns over in a measure narrower than the page keeps its last words. The tool already joined the rest of a turned-over line to its line when the line reached the right margin of the page. Verse set narrower than the page never reaches it, so there the last words stood as a verse line of their own.
+- A verse line now joins the verse line above when it is set 0.75 to 1.75 body heights further in, in the same type, with no blank line between, starts in lower case, the line above does not end a sentence, and its first word would not have fitted on the line above. The measure is the longest verse line in that type on the page.
+- Two guards. A line with the same middle as the line above is centred under it, not set in. And when any line on the page is set in the same way after a line that had room for more, the page sets lines in for another reason (second lines of couplets), and nothing is joined there.
+- The log names the pages.
+- 78 tests: 31 basic, 47 on made-up books. The new made-up book has verse in a narrow measure with turnovers, couplets with the second line set in, lines set in after a full stop, with a capital, after a blank line and far in, verse in smaller type under body text, and centred verse. The join test fails with the rule off. Six guards taken out one at a time each fail a test; two more are covered by another guard and by the stanza break.
+
+Measured before and after on all five books, same machine, same night
+- This is a small change. Verse with endnotes: 2 lines joined, false breaks 157 to 155, breaks 2,726 to 2,724, the same as the hand-checked copy 2,298 and missed 137 as before.
+- Verse and essays: 2 lines joined, each one word set in under one of the longest lines of its page. No hand-checked copy; counted by shape, not read.
+- Special fonts, the scan, the philosophy sourcebook: no line joined, every number the same.
+- Words, both percentages, parts, contents, notes linked and every warning line are the same in all five. EPUBCheck: 0 messages on all five.
+- Page by page against 0.6.9: the three text books compared have the same words on every page, in the same order.
+
+Not done
+- I expected about 110 lines. The count behind that was wrong: it took turnovers the tool already joins for breaks. 16 more lines in the verse book have the look of a turnover but stand under a line that had room for more, and 4 lines in the special-fonts book with the same look are true lines. Nothing on the page tells them apart, so they are left as they are.
+- Ace was not run again. No new kind of markup is written.
+
 ## 0.6.9 (2026-11-28)
 
 - An index or a list of works where most entries fit one line is now one paragraph per entry. Until now the tool saw hanging indents only when most lines of a page were set in. On a page where most entries fit one line it is the other way round: the entry lines are the commonest left edge and the few turnover lines are set in. Such a page was read as plain text, so no line at the margin opened a paragraph, each entry ran on into the next, and a paragraph started at every turnover line. Short entries in a row came out as verse.

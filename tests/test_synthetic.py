@@ -101,7 +101,7 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin", "index"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin", "index", "turnover"): assert convert(name)["res"]["lines_lost"] == 0
 
 def test_glyph_names_greek_letters_are_read_from_the_names_the_font_gives_them():
     r = convert("glyph_names"); t = r["truth"]; body = " ".join(r["bodies"].values())
@@ -181,6 +181,33 @@ def test_index_text_in_body_type_above_a_list_in_smaller_type_stays_one_paragrap
         mine = [x for x in blocks if tag in strip(x)]
         assert len(mine) == 1 and len(re.findall("k[0-9][0-9]", strip(mine[0]))) == 1 and strip(mine[0]).endswith(t["mixed_ends"][tag]), (tag, [strip(x)[:16] for x in mine])
         assert 'class="hang"' in mine[0].split(">", 1)[0], mine[0][:60]
+
+TAG = r"\bt\d\d\b"
+def turn_blocks(r, title):
+    body = [r["bodies"][f] for f, name in r["toc"] if name == title]; assert len(body) == 1, (title, [name for f, name in r["toc"]])
+    return [(m.group(1), strip(m.group(2))) for m in re.finditer(r'<p(?: class="([^"]*)")?[^>]*>(.*?)</p>', body[0], re.S)]
+
+def test_turnover_the_rest_of_a_long_verse_line_in_a_narrow_measure_joins_its_line():
+    r = convert("turnover"); t = r["truth"]
+    for title in ("Narrow Lines", "Quoted Lines"):
+        blocks = turn_blocks(r, title); mine = [x for c, x in blocks if re.search(TAG, x)]
+        assert [re.findall(TAG, x) for x in mine] == [[g] for g in t["turn_tags"][title]], (title, [x[-12:] for x in mine])      # one line, one block, in order
+        assert all(x.endswith(g) for x, g in zip(mine, t["turn_tags"][title])), (title, [x[-12:] for x in mine])
+        assert sum(1 for c, x in blocks if c == "vl" and not re.search(TAG, x)) == 0, (title, [x[:20] for c, x in blocks if c == "vl"])   # no first half left alone
+    assert r["res"].get("verse_turnovers_joined_in_a_narrow_measure", 0) == t["turn_joined"], (r["res"].get("verse_turnovers_joined_in_a_narrow_measure", 0), t["turn_joined"])
+
+def test_turnover_second_lines_set_in_after_a_line_with_room_stay_lines_of_their_own():
+    r = convert("turnover"); t = r["truth"]; blocks = turn_blocks(r, "Second Lines"); mine = [x for c, x in blocks if re.search(TAG, x)]
+    assert [re.findall(TAG, x) for x in mine] == [[g] for g in t["turn_tags"]["Second Lines"]], [x[-12:] for x in mine]
+    left = sum(1 for c, x in blocks if c == "vl" and not re.search(TAG, x))
+    assert left == t["turn_left_in_two"]["Second Lines"], left          # the one true turnover on that page is not guessed at
+
+def test_turnover_a_line_set_in_after_a_stop_or_with_a_capital_or_after_a_gap_or_in_other_type_or_centred_is_not_joined():
+    r = convert("turnover"); t = r["truth"]
+    for title in ("Other Lines", "Quoted Lines", "Centred Lines"):
+        blocks = turn_blocks(r, title); mine = [x for c, x in blocks if re.search(TAG, x)]
+        assert [re.findall(TAG, x) for x in mine] == [[g] for g in t["turn_tags"][title]], (title, [x[-12:] for x in mine])
+        assert sum(1 for c, x in blocks if c == "vl" and not re.search(TAG, x)) == t["turn_left_in_two"][title], title
 
 def test_features_paragraphs_and_list_items_are_whole_and_in_order():
     r = convert("features"); found = re.findall(r"\b(?:[abcdn]\d{2}|w\d[ab])\b", r["text"])

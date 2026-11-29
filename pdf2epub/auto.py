@@ -340,6 +340,33 @@ def contents_pages(pages, bh):
         if inside: out.add(i)
     return out
 
+def narrow_turnovers(lines, vflag, bh, stray_stops=True, centred_stops=True):
+    """Verse in a measure narrower than the page: the lines that are the rest of the verse line above them (a long line turned over,
+    its last words set in on the next line). Returns their numbers. A line counts when it stands 0.75 to 1.75 body heights further in than
+    the verse line above, in the same type, with no blank line between, starts in lower case, the line above does not end a sentence, and
+    its first word would not have fitted at the end of the line above. The measure is the longest verse line on the page in the type of
+    the line above. A line with the same middle as the line above is centred under it, not set in (centred verse: a shorter line starts
+    further in). Lines set in like that after a line that had room for more show the page sets lines in for another reason (second
+    lines of couplets, refrains): then nothing on the page is joined at that left edge."""
+    same = lambda a, b: abs(a["h"] - b["h"]) < 0.05 * max(a["h"], b["h"], 1e-6)
+    def shaped(k):
+        a, l = lines[k - 1], lines[k]
+        return vflag[k] and vflag[k - 1] and l["words"] and a["words"] and same(a, l) and 0.75 * bh <= l["x0"] - a["x0"] < 1.75 * bh and 0 < l["yb"] - a["yb"] < 1.6 * bh
+    def fills(k):
+        a, l = lines[k - 1], lines[k]
+        measure = max(q["x1"] for j, q in enumerate(lines) if vflag[j] and same(q, a))
+        gaps = [w2["x"] - (w1["x"] + w1["w"]) for w1, w2 in zip(a["words"], a["words"][1:])]
+        space = max(min(gaps), 0) if gaps else 0.2 * a["h"]
+        centred = centred_stops and abs((a["x0"] + a["x1"]) - (l["x0"] + l["x1"])) < 0.54 * bh
+        return not centred and a["x1"] + space + l["words"][0]["w"] > measure
+    cand = [k for k in range(1, len(lines)) if shaped(k)]; full = {k: fills(k) for k in cand}; out = set()
+    for k in cand:
+        a, l = lines[k - 1], lines[k]
+        if not full[k]: continue
+        if stray_stops and any(not full[q] and abs(lines[q - 1]["x0"] - a["x0"]) < 0.27 * bh and same(lines[q - 1], a) for q in cand): continue
+        if l["words"][0]["t"][:1].islower() and not re.search(r"[.?!][\"'”’)\]]*$", a["words"][-1]["t"]): out.add(k)
+    return out
+
 def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None):
     extras = extras or {}; front = front or {}; extent = extent or {}; carry = None; leaving = False
     allh = [l["h"] for lines, dim in pages.values() for l in lines for _ in l["words"]]
@@ -479,6 +506,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 for m in range(k, j + 1): vflag[m] = True
             k = j + 1
         if shape: vflag = [v and not e for v, e in zip(vflag, ent)]      # short entries are not verse; lines in another type keep what was found
+        turned = narrow_turnovers(lines, vflag, bh) if any(vflag) else set()
         pitches = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
         pitch0 = pitches[len(pitches) // 4] if pitches else bh * 1.4
         notes_part = cur_ch is not None and structure_fold(cur_ch["title"]).startswith(("notes", "endnotes"))
@@ -546,6 +574,10 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 if not placed: cur.lines.append([list(pbrun)]); placed = True
                 ran_out = k > a and (lines[k - 1]["x1"] - Lm) > 0.8 * full_width
                 if l["x0"] > base + 0.6 * bh and ran_out and cur.lines and not (len(cur.lines[-1]) == 1 and "pb" in cur.lines[-1][0][1]): H.append(cur.lines[-1], line_runs(l))
+                elif k in turned and k > a and cur.lines and not role[k - 1] and not (len(cur.lines[-1]) == 1 and "pb" in cur.lines[-1][0][1]):
+                    # the verse is set in a measure narrower than the page, so the long line did not reach the right margin
+                    H.append(cur.lines[-1], line_runs(l)); report["verse_turnovers_joined_in_a_narrow_measure"] += 1
+                    if i not in report.setdefault("_turnover_pages", []): report["_turnover_pages"].append(i)
                 else: cur.lines.append(line_runs(l))
                 continue
             new = (ind[k] < -0.5 * bh if hang else ind[k] > 0.75 * bh) or cur is None or cur.kind != "p"
@@ -868,7 +900,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     front = structure.front_matter(pages, title_page)
     touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
     chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
-    entry_pages = report.pop("_entry_pages", [])
+    entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", [])
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
@@ -1005,6 +1037,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
+    if turnover_pages: log(f"{now()} verse: {report['verse_turnovers_joined_in_a_narrow_measure']} lines joined to the verse line above, in verse set narrower than the page: the line above fills its measure and does not end a sentence, and this line is set in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in turnover_pages)}")
     if entry_pages: log(f"{now()} paragraphs: {len(entry_pages)} pages read as entries with hanging indents from their shape (most entries fit one line): each line at the margin opens an entry. PDF pages {', '.join(str(q + 1) for q in entry_pages)}")
     jar = epubcheck_jar()
     if jar:
