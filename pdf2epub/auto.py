@@ -522,6 +522,12 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             if in_contents: new = True                      # one contents entry per line
             if entries: new = opens[k] is not None or cur is None or cur.kind != "p" or (not hang and ind[k] > 0.75 * bh and opens[k] is None and k > 0 and lines[k - 1]["x1"] < R - 2 * bh)
             if not new and k > 0 and lines[k]["y"] - lines[k - 1]["yb"] > 1.1 * bh and lines[k - 1]["x1"] < R - 2 * bh: new = True     # blank line between paragraphs
+            if new and k > 0 and cur is not None and cur.kind == "p" and not in_contents and not role[k - 1] and not vflag[k - 1]:
+                # the line above runs to the right margin and stops inside a word, and this line carries the word on: whatever its indent, it is the same paragraph
+                a = lines[k - 1]
+                if re.search(r"[^\W\d_]{2}-$", a["words"][-1]["t"]) and l["words"][0]["t"][:1].islower() and a["x1"] > R - 2 * bh \
+                   and 0 < l["yb"] - a["yb"] <= 1.5 * pitch0 and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
+                    new = False; report["paragraphs_kept_whole_at_a_broken_word"] += 1
             if new:
                 cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
@@ -948,6 +954,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     json.dump(res, open(os.path.join(work, "report.json"), "w"), indent=1)
     if use_text:
         log(f"{now()} text layer: {report['phantom_spaces_removed']} false spaces removed, {broken} words still look broken at a ligature, {report['verse_lines']} verse lines, {report['line_numbers_found']} line numbers, {report['note_numbers_found']} note numbers raised, {report['headings_recapitalised']} headings given capitals, {report['footnote_pages']} pages with small-type notes moved to the end of their part")
+    if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     jar = epubcheck_jar()
     if jar:
         import subprocess, shutil

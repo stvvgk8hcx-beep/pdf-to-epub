@@ -254,6 +254,36 @@ def test_a_false_space_after_a_ligature_whose_second_letter_has_no_width_is_remo
     assert got == ["drifting", "loft", "und", "ka´", "mo"], got
     assert stats["phantom_spaces_removed"] == 1, stats
 
+def test_a_word_broken_at_the_right_margin_does_not_end_its_paragraph():
+    import collections
+    from pdf2epub import auto
+    body = "the old river is in the garden today and the house is modern again"
+    lead = "the old river is in the garden today and the house is modern"
+    rest = "and the old river is in the garden today and the house"
+    spec = [(40, body, 14), (40, lead + " gar-", 14), (52, "den " + rest, 14), (40, body, 14),            # set in, but the line above stops inside a word: same paragraph
+            (40, "the old river is in the hou-", 14), (52, "ses " + rest, 14), (40, body, 14),              # the line above is short: a new paragraph, as before
+            (40, lead + " mod-", 14), (52, "Ern " + rest, 14), (40, body, 14),                              # a capital: new
+            (40, lead + " riv-", 14), (52, "er " + rest, 44), (40, body, 14),                               # a blank line between: new
+            (40, lead + " tod-", 14), (52, "ay " + rest, 14), (40, body, 14), (40, body, 14)]
+    first = []; y = 60
+    for n, (x, t, above) in enumerate(spec):
+        y += above; first.append(LN(t, x, y, h=8 if n == 14 else 10))                                       # the last pair: the second line is in smaller type: new
+    hung = [(40, body), (55, body), (55, body), (40, body), (55, body), (55, body),
+            (40, body + " gar-"), (40, "den " + rest + " is modern"), (55, body), (55, body),               # two lines at the margin of a page of hanging entries: one entry
+            (40, body), (55, body), (55, "river")]
+    second = [LN(t, x, 74 + 14 * n) for n, (x, t) in enumerate(hung)]
+    report = collections.Counter()
+    chapters, bh = auto.build_blocks({0: (first, (400, 700)), 1: (second, (400, 700))}, {}, auto.Hyphenator(), report)
+    text = lambda b: "".join(t for t, st in b.runs if "pb" not in st)
+    paras = [text(b) for c in chapters for b in c["blocks"] if b.kind == "p"]
+    assert [b.kind for c in chapters for b in c["blocks"]] == ["p"] * len(paras)
+    assert sum("modern garden and the old" in p for p in paras) == 1, paras
+    assert sum("again garden and the old" in p for p in paras) == 1, paras
+    for start in ("ses and", "Ern and", "er and", "ay and"): assert any(p.startswith(start) for p in paras), (start, paras)
+    for end in ("hou-", "mod-", "riv-", "tod-"): assert any(p.endswith(end) for p in paras), (end, paras)
+    assert len(paras) == 5 + 4, len(paras)
+    assert report["paragraphs_kept_whole_at_a_broken_word"] == 2, report
+
 if __name__ == "__main__":
     import datetime
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

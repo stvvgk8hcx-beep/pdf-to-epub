@@ -2,6 +2,26 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.4 (2026-11-28)
+
+- A word broken at the end of a line is no longer left in two paragraphs. When a line runs to the right margin and stops inside a word ("gar-"), and the next line carries the word on in lower case, that line stays in the same paragraph whatever its indent. Before, a set-in line or a line at the margin of a page of hanging entries opened a new paragraph, and a screen reader said the two halves as two words.
+- The rule asks for the same page, the same type size and no blank line between. Verse lines, short lines and page turns are left as they were. Whether the hyphen stays is decided by the rule already used for every other line end.
+- The log says how many lines were kept this way.
+- 62 tests: 27 basic, 35 on made-up books.
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: 98.09% to 98.10% of the hand-checked text, 97.85% to 97.88% the other way. 34 paragraphs fewer. Broken words not joined: 63 to 27.
+- Verse with endnotes: 98.38% to 98.39%, 99.06% to 99.07%. 3 paragraphs fewer. Not joined: 20 to 17.
+- Verse and essays: 9 paragraphs fewer. Not joined: 15 to 5.
+- Philosophy sourcebook: 13 paragraphs fewer. Not joined: 19 to 6.
+- Scan: nothing moved.
+- Page by page against 0.6.3: 40 pages differ in the four text books, and every difference is two pieces becoming one word (52 words). No page changed its reading order.
+- Parts, contents, notes linked and warnings unchanged in all five. EPUBCheck: 0 messages on all five.
+
+Not done
+- 55 broken words are still in two pieces in the four text books: in verse, at a page turn, or after a line that stops short of the margin.
+- On the pages where this happened the other lines are still cut into paragraphs of one line. The split words were the part that could be proved.
+
 ## 0.6.3 (2026-11-28)
 
 - Words are no longer cut in two after an "ft" ligature. Two books from one publisher store the ligature as an "f" that carries the whole width, a "t" with no width, and then a space that is not on the page. "After" came out as "aft er", and a screen reader said it that way.
