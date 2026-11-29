@@ -342,7 +342,46 @@ def glyph_names_book(path):
     b.truth["greek_lines"] = lines; b.truth["from_names"] = 9 * lines
     return b.save(path)
 
+def margin_book(path):
+    """Two pages that both have lines standing left of the commonest left edge. On the first, most lines are a passage set in from the
+    margin, and the paragraphs of the text stand at the margin, every line of them: each is one paragraph. On the second, a list of works
+    with hanging indents: each entry is its own paragraph, also an entry of one full line that is followed by an entry in lower case."""
+    b = Book(8); b.offset = 0; b.title("Outer Margin"); width = RIGHT - LEFT; IN = 20
+    low = lambda n: " ".join(b.rng.choice(SMALL) if k % 3 == 1 else b.rng.choice(WORDS) for k in range(n))
+    paras = [b.wrap(f"h{p + 1:02d} {low(31)} z{p + 1:02d}.", width) for p in range(4)]
+    out = sum(len(x) for x in paras); each = out // 2 + 2
+    assert all(len(x) >= 3 for x in paras) and out + 2 * each <= 30, (out, each)
+    def body(lines):
+        for k, ws in enumerate(lines): b.justified(ws, LEFT, RIGHT, b.y, last=(k == len(lines) - 1)); b.y += LEAD
+    def passage():
+        lines = b.wrap(" ".join(b.sentence() for _ in range(40)), width - IN)[:each]
+        for ws in lines: b.justified(ws, LEFT + IN, RIGHT, b.y); b.y += LEAD
+    body(paras[0]); body(paras[1]); passage(); body(paras[2]); passage(); body(paras[3])
+    b.truth["margin_paras"] = [(f"h{p + 1:02d}", f"z{p + 1:02d}.") for p in range(4)]; b.truth["margin_lines"] = out
+    b.truth["margin_joins"] = sum(len(x) - 1 for x in paras)
+    b.title("Works Named"); entries = []
+    def one_line(first, tag, stop):
+        ws = [first, tag]
+        while b.width(" ".join(ws + ["umbrella"]), BODY) < width: ws.append(b.rng.choice(WORDS))
+        if stop: ws[-1] += "."
+        assert b.width(" ".join(ws), BODY) > width - 5 * BODY           # it is justified, so it ends at the right margin
+        b.justified(ws, LEFT, RIGHT, b.y); b.y += LEAD; entries.append(tag)
+    def entry(first, tag):
+        lines = []; cur = []
+        for w in f"{first} {tag} {low(30)}.".split():
+            if cur and b.width(" ".join(cur + [w]), BODY) > width - (14 if lines else 0): lines.append(cur); cur = []
+            cur.append(w)
+        lines.append(cur); assert len(lines) >= 3
+        for k, ws in enumerate(lines): b.justified(ws, LEFT + (14 if k else 0), RIGHT, b.y, last=(k == len(lines) - 1)); b.y += LEAD
+        entries.append(tag)
+    entry("Rabbit", "r01"); entry("Kettle", "r02"); entry("Lantern", "r03")
+    one_line("Saddle", "r04", True); entry("van", "r05")              # a full line that ends its entry with a full stop, then an entry in lower case
+    one_line("Timber", "r06", False); entry("Walnut", "r07")          # a full line with no full stop, then an entry that opens with a capital
+    b.text(LEFT, b.y, "Pebble r08 " + low(3), BODY); b.y += LEAD; entries.append("r08"); entry("de", "r09")      # a short line with no full stop, then an entry in lower case
+    b.truth["entries"] = entries
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book)): print(name, fn(os.path.join(out, name)))

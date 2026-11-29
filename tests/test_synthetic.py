@@ -101,7 +101,7 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin"): assert convert(name)["res"]["lines_lost"] == 0
 
 def test_glyph_names_greek_letters_are_read_from_the_names_the_font_gives_them():
     r = convert("glyph_names"); t = r["truth"]; body = " ".join(r["bodies"].values())
@@ -126,6 +126,23 @@ def test_difficulty_score_reads_glyph_names_like_the_converter():
 
 def strip(x): return html.unescape(re.sub(r"<[^>]+>", "", x)).strip()
 def check_of(r, start): return [x for x in r["res"]["checks"] if x[1].startswith(start)]
+
+def paragraphs_of(r): return [strip(p) for b in r["bodies"].values() for p in re.findall(r"<p[^>]*>(.*?)</p>", b, re.S)]
+
+def test_margin_text_at_the_margin_beside_a_passage_set_in_is_whole_paragraphs():
+    r = convert("margin"); t = r["truth"]; paras = paragraphs_of(r)
+    for first, last in t["margin_paras"]:
+        mine = [p for p in paras if re.match(first + r"\b", p)]
+        assert len(mine) == 1 and last in mine[0], (first, [p[:12] for p in paras])         # one paragraph, from its first word to its last
+        assert len(re.findall(r"\bh\d\d\b", mine[0])) == 1, mine[0][:40]                    # and the next paragraph is not inside it
+    assert r["res"].get("paragraphs_kept_whole_at_the_outer_margin", 0) == t["margin_joins"], (r["res"].get("paragraphs_kept_whole_at_the_outer_margin", 0), t["margin_joins"])
+
+def test_margin_entries_with_hanging_indents_stay_apart():
+    r = convert("margin"); t = r["truth"]; paras = paragraphs_of(r)
+    for tag in t["entries"]:
+        mine = [p for p in paras if re.search(r"\b" + tag + r"\b", p)]
+        assert len(mine) == 1 and len(re.findall(r"\br\d\d\b", mine[0])) == 1, (tag, [p[:14] for p in paras])
+    assert r["res"]["hanging_indent_pages"] == 2, r["res"]["hanging_indent_pages"]          # both pages are judged hanging: the rule has to tell them apart
 
 def test_features_paragraphs_and_list_items_are_whole_and_in_order():
     r = convert("features"); found = re.findall(r"\b(?:[abcdn]\d{2}|w\d[ab])\b", r["text"])

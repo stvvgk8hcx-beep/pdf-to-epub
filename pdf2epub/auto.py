@@ -537,6 +537,13 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 if re.search(r"[^\W\d_]{2}-$", a["words"][-1]["t"]) and l["words"][0]["t"][:1].islower() and a["x1"] > R - 2 * bh \
                    and 0 < l["yb"] - a["yb"] <= 1.5 * pitch0 and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
                     new = False; report["paragraphs_kept_whole_at_a_broken_word"] += 1
+                # a page judged to have hanging indents, where this line and the line above both stand at the outer margin. An entry that
+                # fills its line runs on to a line set in; when the line above fills the measure, does not end a sentence, and this line
+                # starts in lower case, the two are running text at the margin (the lines set in are a passage beside it), not two entries
+                if new and hang and not entries and ind[k] < -0.5 * bh and ind[k - 1] < -0.5 * bh and abs(l["x0"] - a["x0"]) < 0.27 * bh \
+                   and a["x1"] > R - 2 * bh and l["words"][0]["t"][:1].islower() and not re.search(r"[.?!][\"'”’)\]]*$", a["words"][-1]["t"]) \
+                   and 0 < l["yb"] - a["yb"] <= 1.5 * pitch0 and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
+                    new = False; report["paragraphs_kept_whole_at_the_outer_margin"] += 1
             if new:
                 cur = Block("p", "hang" if hang else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
@@ -972,6 +979,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["spaces_restored_after_a_ligature"]: log(f"{now()} text layer: {report['spaces_restored_after_a_ligature']} spaces put back after a ligature, where the PDF stores no space but the next word stands apart")
     if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
+    if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
     jar = epubcheck_jar()
     if jar:
         import subprocess, shutil

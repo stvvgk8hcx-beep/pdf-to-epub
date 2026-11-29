@@ -2,6 +2,27 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.8 (2026-11-28)
+
+- Running text at the margin is no longer cut into one paragraph per line on pages with a passage set in. When most lines of a page start further in than the rest, the page is read as hanging indents: every line at the outer margin opens an entry. That is right for a bibliography. It is wrong for a page where the lines set in are a long quoted passage and the lines at the margin are the text itself. There each line of the text became its own paragraph, and a screen reader announced a new paragraph at every line.
+- The rule, on such a page only: a line at the outer margin stays in the paragraph above when the line above stands at the same margin, runs to the right margin, does not end in a full stop, question mark or exclamation mark, and this line starts in lower case. Same type size, ordinary line spacing. An entry that fills its line runs on to a line set in, so two full lines at the margin are not two entries.
+- A page of numbered entries and a contents page are not touched. A line above that ends a sentence, or a line that starts with a capital, still opens a paragraph: some cut paragraphs are left that way rather than guess.
+- No word changes. The log says how many lines were kept in the paragraph above.
+- 71 tests: 31 basic, 40 on made-up books. The new made-up book has both kinds of page. The new tests fail with the rule off, and the bibliography test fails with any one of three guards taken out (full stop, lower case, right margin).
+
+Measured before and after on all five books, same machine, same day
+- Special fonts: false breaks 780 to 620. Breaks the same as the hand-checked copy 2,383 to 2,385. Missed 472 to 473: one true break was joined. 174 lines kept, on 39 pages.
+- Verse with endnotes: false breaks 170 to 157, same 2,298 and 2,298, missed 137 and 137. 13 lines kept on 2 pages.
+- Scan: false breaks 103 to 95, same 419 and 419, missed 14 and 14. 8 lines kept.
+- Verse and essays: 6 lines kept, all on one page. Philosophy sourcebook: 39 lines kept on 7 pages. Neither has a hand-checked copy; in both, every joined line starts in lower case after a line that ends in a letter, a comma or a dash.
+- Words, both percentages, parts, contents, notes linked and every warning line are the same in all five. EPUBCheck: 0 messages on all five.
+- Page by page against 0.6.7: all four text books have the same words on every page, in the same order. Headings, verse lines, table cells and page markers are the same in number. Paragraphs: 174, 13, 6 and 39 fewer.
+
+Not done
+- The joined paragraphs keep the hanging-indent style, because the page is still read as hanging. The text is whole; the indent is wrong.
+- Why those pages are read as hanging at all. This mends the lines, not the page test.
+- 620 false breaks are left in the special-fonts book. The largest kind, 228, is prose set in from the margin that is taken for verse.
+
 ## 0.6.7 (2026-11-28)
 
 - The benchmark counts paragraph breaks. Until now it compared words only, so a paragraph cut in two in the middle of a sentence cost nothing, and a rule that mended or broke paragraphs could not be measured. No book converts differently in this version: it is the measure, not a fix.
