@@ -101,7 +101,7 @@ def test_locked_pdf_is_refused_with_a_clear_message():
     except SystemExit as e: assert "locked" in str(e)
 
 def test_every_synthetic_book_loses_nothing():
-    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin", "index", "turnover"): assert convert(name)["res"]["lines_lost"] == 0
+    for name in ("simple", "notes", "features", "tables", "broken_font", "glyph_names", "margin", "index", "turnover", "deep"): assert convert(name)["res"]["lines_lost"] == 0
 
 def test_glyph_names_greek_letters_are_read_from_the_names_the_font_gives_them():
     r = convert("glyph_names"); t = r["truth"]; body = " ".join(r["bodies"].values())
@@ -208,6 +208,23 @@ def test_turnover_a_line_set_in_after_a_stop_or_with_a_capital_or_after_a_gap_or
         blocks = turn_blocks(r, title); mine = [x for c, x in blocks if re.search(TAG, x)]
         assert [re.findall(TAG, x) for x in mine] == [[g] for g in t["turn_tags"][title]], (title, [x[-12:] for x in mine])
         assert sum(1 for c, x in blocks if c == "vl" and not re.search(TAG, x)) == t["turn_left_in_two"][title], title
+
+def deep_blocks(r):
+    return [strip(x) for b in r["bodies"].values() for x in re.findall(r"<p[^>]*>(.*?)</p>", b, re.S)]
+
+def test_deep_the_last_words_of_a_full_line_set_far_in_under_it_stay_in_its_paragraph():
+    r = convert("deep"); t = r["truth"]; blocks = deep_blocks(r)
+    for a, z in t["deep_joined"]:
+        mine = [x for x in blocks if re.search(a + "|" + z, x)]
+        assert len(mine) == 1 and re.findall("d[0-9][0-9]", mine[0]) == [a, z] and mine[0].endswith(z), (a, z, [x[:24] for x in mine])     # one paragraph, and only these two lines
+    assert r["res"].get("paragraphs_kept_whole_at_a_line_set_far_in", 0) == len(t["deep_joined"]), r["res"].get("paragraphs_kept_whole_at_a_line_set_far_in", 0)
+
+def test_deep_a_line_set_far_in_after_a_stop_or_with_a_capital_or_after_a_short_line_or_a_gap_or_in_other_type_starts_its_own_paragraph():
+    r = convert("deep"); t = r["truth"]; blocks = deep_blocks(r)
+    for a, z in t["deep_apart"]:
+        assert len([x for x in blocks if a in x]) == 1 and len([x for x in blocks if z in x]) == 1, (a, z)
+        assert not [x for x in blocks if a in x and z in x], (a, z)
+    assert re.findall("d[0-9][0-9]", r["text"]) == [g for pair in t["deep_joined"] + t["deep_apart"] for g in pair]
 
 def test_features_paragraphs_and_list_items_are_whole_and_in_order():
     r = convert("features"); found = re.findall(r"\b(?:[abcdn]\d{2}|w\d[ab])\b", r["text"])

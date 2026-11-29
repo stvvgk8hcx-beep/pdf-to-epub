@@ -600,6 +600,13 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                    and a["x1"] > R - 2 * bh and l["words"][0]["t"][:1].islower() and not re.search(r"[.?!][\"'”’)\]]*$", a["words"][-1]["t"]) \
                    and 0 < l["yb"] - a["yb"] <= 1.5 * pitch0 and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
                     new = False; report["paragraphs_kept_whole_at_the_outer_margin"] += 1
+                # a plain page: this line stands much further in than the line above (further than a first line is set in), in the same type and
+                # with no blank line between, and starts in lower case; the line above fills the measure and does not end a sentence. It is the
+                # rest of that line (an entry or a numbered passage whose later lines are set in), not a new paragraph
+                if new and not (hang or entries or ent[k]) and 1.25 * bh <= l["x0"] - a["x0"] < 3.2 * bh and a["x1"] > R - 2 * bh \
+                   and l["words"][0]["t"][:1].islower() and not re.search(r"[.?!][\"'”’)\]]*$", a["words"][-1]["t"]) \
+                   and 0 < l["yb"] - a["yb"] < 1.6 * bh and abs(l["h"] - a["h"]) < 0.05 * max(a["h"], 1e-6):
+                    new = False; report["paragraphs_kept_whole_at_a_line_set_far_in"] += 1; report.setdefault("_far_in_pages", []).append(i)
             if new:
                 cur = Block("p", "hang" if (hang or ent[k]) else ("" if ind[k] > 0.75 * bh else "cont")); cur_ch["blocks"].append(cur)
             if not placed: cur.runs.append(list(pbrun)); placed = True
@@ -900,7 +907,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     front = structure.front_matter(pages, title_page)
     touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
     chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
-    entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", [])
+    entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", []); far_in_pages = sorted(set(report.pop("_far_in_pages", [])))
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
@@ -1037,6 +1044,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
+    if far_in_pages: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_line_set_far_in']} lines kept in the paragraph above: the line above fills the measure and does not end a sentence, and this line is set much further in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in far_in_pages)}")
     if turnover_pages: log(f"{now()} verse: {report['verse_turnovers_joined_in_a_narrow_measure']} lines joined to the verse line above, in verse set narrower than the page: the line above fills its measure and does not end a sentence, and this line is set in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in turnover_pages)}")
     if entry_pages: log(f"{now()} paragraphs: {len(entry_pages)} pages read as entries with hanging indents from their shape (most entries fit one line): each line at the margin opens an entry. PDF pages {', '.join(str(q + 1) for q in entry_pages)}")
     jar = epubcheck_jar()

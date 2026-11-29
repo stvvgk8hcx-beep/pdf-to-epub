@@ -2,6 +2,24 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.11 (2026-11-29)
+
+- A paragraph is no longer cut in two where its last words stand on the next line, set far in. Entries and numbered passages whose later lines are set in were split after a full first line: the line set in opened a paragraph of its own.
+- On a plain page a line now stays in the paragraph above when it stands 1.25 to 3.2 body heights further in than the line above, in the same type, with no blank line between, starts in lower case, and the line above fills the measure and does not end a sentence. 1.25 is more than a first line is set in, so an ordinary new paragraph is not touched.
+- Not on pages with hanging indents, numbered entries, or entries found by shape. Those have their own rules.
+- The log names the pages.
+- 80 tests: 31 basic, 49 on made-up books. The new made-up book has entries with the last words set far in, and lines set far in after a full stop, with a capital, after a short line, set in like a first line, in smaller type, after a blank line, and very far in. The join test fails with the rule off. Seven guards taken out one at a time each fail a test. The plain-page guard fails none: no made-up page covers it.
+
+Measured before and after on all five books, same machine, same night
+- This is a small change. 15 lines joined in three books.
+- Special fonts: 10 lines joined. False breaks 498 to 489, breaks 3,837 to 3,829, the same as the hand-checked copy 2,443 to 2,444, missed 419 as before. Nine of the ten breaks were false by the copy; the tenth is a one-word line the copy cannot judge.
+- Verse with endnotes: 3 lines joined, false breaks 155 to 152, breaks 2,724 to 2,721, same 2,298 and missed 137 as before.
+- The scan: 2 lines joined on one page, false breaks 95 to 93, breaks 805 to 803, same 419 and missed 14 as before.
+- Verse and essays, the philosophy sourcebook: no line joined, every number the same.
+- Words, both percentages, parts, contents, notes, warnings and every check line: unchanged in all five. EPUBCheck 0 messages. Ace 0 violations in all five.
+- Page by page against 0.6.10, four text books: every page identical in words and order.
+- Counted with a guard out, on the real books: with the 1.25 limit lowered to 0.27, the philosophy sourcebook joins 33 lines (most of one word); with capitals allowed, the scan joins 2 true breaks and the verse-and-essays book 11 lines. Both guards stay.
+
 ## 0.6.10 (2026-11-29)
 
 - A long verse line that turns over in a measure narrower than the page keeps its last words. The tool already joined the rest of a turned-over line to its line when the line reached the right margin of the page. Verse set narrower than the page never reaches it, so there the last words stood as a verse line of their own.

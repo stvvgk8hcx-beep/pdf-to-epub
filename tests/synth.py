@@ -570,7 +570,49 @@ def turnover_book(path):
     b.truth["turn_left_in_two"] = {"Narrow Lines": 0, "Second Lines": 1, "Other Lines": 0, "Quoted Lines": 0, "Centred Lines": 0}
     return b.save(path)
 
+def deep_book(path):
+    """Text with entries whose first line fills the measure and whose last words stand on the next line, set far in (further than any
+    first-line indent). The two lines are one paragraph. The last three chapters: lines set far in that are not the rest of the line above: after a
+    full stop, with a capital, after a line that stops short, set in no further than a first-line indent, in smaller type, after a blank
+    line, and set in very far."""
+    b = Book(12); b.offset = 0; n = [0]; IN, DEEP = 14, 18
+    low = lambda k: [b.rng.choice(SMALL) if q % 3 == 1 else b.rng.choice(WORDS) for q in range(k)]
+    def tag(): n[0] += 1; return f"d{n[0]:02d}"
+    def full(x, first, end=""):                                 # a line from x to the right margin; the tag is its second word
+        ws = [first, tag()]
+        while b.width(" ".join(ws + ["umbrella"]), BODY) < RIGHT - x: ws.append(b.rng.choice(WORDS))
+        ws[-1] += end; b.justified(ws, x, RIGHT, b.y); b.y += LEAD; return ws[1]
+    def rest(x, first=None, size=BODY, fill=False):             # the line under it; the tag is its last word
+        ws = [first or b.rng.choice(WORDS)] + low(2); t = tag()
+        if fill:
+            while b.width(" ".join(ws + ["umbrella", t]), size) < RIGHT - x: ws.append(b.rng.choice(WORDS))
+            b.justified(ws + [t], x, RIGHT, b.y, size=size)
+        else: b.text(x, b.y, " ".join(ws + [t]), size)
+        b.y += LEAD; return t
+    def text(): b.para(b.paragraph(4))
+    def fits(): assert b.n == len(b.truth["chapters"]) and b.y <= b.foot_y, (b.n, b.y)      # each chapter is one page
+    joined = []; apart = []
+    def entry(first="Lantern", fill=False): joined.append((full(LEFT + IN, first), rest(LEFT + IN + DEEP, fill=fill)))
+    def case(a, r): apart.append((a(), r())); text()
+    b.title("Deep Lines"); text(); entry(); text(); entry(fill=True); text()                # the second one's last line fills the measure too
+    fits(); b.title("More Deep Lines"); text(); entry(); entry("Walnut"); text(); entry(); text()       # two entries with no text between them
+    fits(); b.title("Lines Apart"); text()
+    case(lambda: full(LEFT + IN, "Kettle", "."), lambda: rest(LEFT + IN + DEEP))                                    # the line above ends its sentence
+    case(lambda: full(LEFT + IN, "Saddle"), lambda: rest(LEFT + IN + DEEP, "Timber"))                               # a capital
+    def short():
+        t = tag(); b.text(LEFT + IN, b.y, " ".join(["Pebble", t] + low(3)), BODY); b.y += LEAD; return t
+    case(short, lambda: rest(LEFT + IN + DEEP))                                                                     # the line above had room for more
+    fits(); b.title("More Lines Apart"); text()
+    case(lambda: full(LEFT, "Rabbit"), lambda: rest(LEFT + 10))                                                     # set in like the first line of a paragraph
+    case(lambda: full(LEFT + IN, "Marble"), lambda: rest(LEFT + IN + DEEP, size=8.5))                               # smaller type
+    fits(); b.title("Last Lines Apart"); text()
+    def after_gap(): b.y += LEAD; return rest(LEFT + IN + DEEP)
+    case(lambda: full(LEFT + IN, "Violet"), after_gap)                                                              # a blank line between
+    case(lambda: full(LEFT + IN, "Copper"), lambda: rest(LEFT + IN + 45))                                           # set in very far
+    fits(); b.truth["deep_joined"] = joined; b.truth["deep_apart"] = apart
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book), ("deep.pdf", deep_book)): print(name, fn(os.path.join(out, name)))
