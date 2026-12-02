@@ -97,6 +97,56 @@ def find_pictures_scan(png, lines):
                 out.append(dict(x0=x0 * c * k, y0=y0 * c * k, x1=min(W, x1 * c * k), y1=min(Hh, y1 * c * k)))
     return sorted(out, key=lambda r: (r["y0"], r["x0"]))
 
+def figure_regions_scan(png, lines, bh):
+    """Whole figures on a scanned page, one for each caption label that stands on a line of its own ("FIGURE 1.4").
+
+    A drawing made of thin lines has too little ink to be found as a patch, and the words read inside it (state names, labels)
+    cut it into pieces. So start from the caption instead: the figure is the ink straight above it, up to the nearest line of
+    body text (a line of two words or more that starts at the text margin), with no blank gap inside it taller than a line.
+    Returns rectangles in the page picture's pixels, each with "cap", the index of its caption line."""
+    from PIL import Image
+    import numpy as np
+    if not lines: return []
+    with Image.open(png) as im: g = np.asarray(im.convert("L"))
+    Hh, W = g.shape; ink = g < min(150, 0.7 * float(np.median(g)))
+    edge = int(0.04 * W); ink[:, :edge] = False; ink[:, W - edge:] = False      # shadow from the scanner at the edges
+    rows = ink.any(axis=1)
+    L = statistics.median_low([l["x0"] for l in lines])        # the text margin
+    out = []
+    for k, l in enumerate(lines):
+        m = CAPTION.match(text(l))
+        if not m or m.group(1).lower() == "table" or len(l["words"]) > 3: continue
+        top = int(l["y"])
+        lim = max([o["y"] + o["h"] for o in lines if o["y"] + o["h"] <= top - 2 and o["x0"] <= L + 2.5 * bh and len(o["words"]) >= 2], default=0)
+        y = top - 3; gap = 0; first = None; y_top = None
+        while y > lim:
+            if rows[y]:
+                if first is None:
+                    if top - y > 4 * bh: break                 # nothing drawn close above the caption
+                    first = y
+                y_top = y; gap = 0
+            elif first is not None:
+                gap += 1
+                if gap > 1.2 * bh: break
+            y -= 1
+        if first is None: continue
+        cols = np.where(ink[y_top:first + 1].any(axis=0))[0]
+        if len(cols) == 0 or cols[-1] + 1 - cols[0] < 3 * bh or first + 1 - y_top < 2 * bh: continue
+        pad = int(0.6 * bh)
+        out.append(dict(x0=max(0, int(cols[0]) - pad), y0=max(int(lim), int(y_top) - pad), x1=min(W, int(cols[-1]) + 1 + pad), y1=min(int(first) + 1 + pad, top - 1), cap=k))
+    return out
+
+def label_caption_lines(lines, k, bh):
+    """A caption label on a line of its own and the lines set close under it at the same margin: what the figure shows.
+    The lines of a scan differ a little in height, so this goes by line spacing and margin, not by type size. Line height on a scan is the
+    height of the letters, so ordinary line spacing is about 1.6 of it; a gap of a blank line ends the caption."""
+    idx = [k]
+    while idx[-1] + 1 < len(lines) and len(idx) < 5:
+        a, b = lines[idx[-1]], lines[idx[-1] + 1]
+        if not 0 < b["yb"] - a["yb"] <= 2.5 * bh or abs(b["x0"] - lines[k]["x0"]) > 0.5 * bh or CAPTION.match(text(b)): break
+        idx.append(idx[-1] + 1)
+    return idx
+
 def crop(png, r, max_px=1600):
     """That part of a scanned page, as JPEG bytes."""
     from PIL import Image

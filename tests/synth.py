@@ -300,6 +300,50 @@ def scanned_book(path):
         out.new_page(width=pg.rect.width, height=pg.rect.height).insert_image(pg.rect, pixmap=pm)
     out.save(path); return truth
 
+def figures_book(path):
+    """A scanned textbook with figures drawn in thin lines and labelled inside: circles with a name in each, arrows with a letter on them.
+    Under each, a caption label on a line of its own ("FIGURE 1.1") and a line that says what the figure is. Also a paragraph that
+    starts with "Figure 1.2 shows", a caption label with a box drawn far above it, a caption label under a short dash, a figure close under a
+    line of text, and a figure under a word set apart above it."""
+    import tempfile
+    src = os.path.join(tempfile.mkdtemp(), "source.pdf")
+    b = Book(11); b.offset = 0; labels = []; b.truth["figures"] = []
+    def diagram(names, close=False):
+        b.need(12); y = (b.y - LEAD + 4) if close else b.y + 14; xs = [110 + 95 * k for k in range(len(names))]
+        for k, (x, nm) in enumerate(zip(xs, names)):
+            b.page.draw_circle((x, y + 22), 20, width=0.7); b.text(x - b.width(nm, 9) / 2, y + 25, nm, 9); labels.append(nm)
+            if k: b.page.draw_line((xs[k - 1] + 20, y + 22), (x - 20, y + 22), width=0.7); t = "ab"[k % 2]; b.text((xs[k - 1] + x) / 2 - 2, y + 17, t, 8)
+        b.y = y + 44 + 2 * LEAD
+    def caption(label, what, after=3):
+        b.text(LEFT, b.y, label, 8, "hebo"); b.y += LEAD
+        b.text(LEFT, b.y, what, BODY); b.y += after * LEAD
+    b.title("Machines Drawn")
+    b.para(marker="k01"); b.para(marker="k02")
+    diagram(["zork", "plim", "quav"]); caption("FIGURE 1.1", "Three made-up states joined by arrows"); b.truth["figures"].append("FIGURE 1.1")
+    b.para(marker="k03")
+    b.para(text="Figure 1.2 shows " + b.paragraph(3), marker=None); b.y += LEAD
+    diagram(["vemb", "trox"]); caption("FIGURE 1.2", "Two made-up states"); b.truth["figures"].append("FIGURE 1.2")
+    b.para(marker="k04"); b.new_page()
+    b.para(marker="k05"); b.y += LEAD
+    b.page.draw_rect(pymupdf.Rect(150, b.y, 230, b.y + 34), width=0.7); b.y += 34 + 7 * LEAD      # a box drawn far above the next caption
+    caption("FIGURE 1.3", "A caption with nothing drawn near it"); b.truth["far_caption"] = "FIGURE 1.3"
+    b.para(marker="k06"); b.y += LEAD
+    b.page.draw_line((LEFT, b.y), (LEFT + 14, b.y), width=0.7); b.y += LEAD      # only a short dash above it
+    caption("FIGURE 1.5", "A caption under a short dash"); b.truth["dash_caption"] = "FIGURE 1.5"
+    b.new_page()
+    b.text(W / 2 - b.width("Remarks", BODY) / 2, b.y, "Remarks", BODY); b.y += 3 * LEAD      # a word set apart above the figure
+    diagram(["gorp", "wilx"]); caption("FIGURE 1.4", "A figure under a word set apart", after=2); b.truth["figures"].append("FIGURE 1.4")
+    b.text(LEFT, b.y, "k10 " + b.sentence(6), BODY); b.truth["markers"].append("k10"); b.y += 2 * LEAD      # text at the margin after a blank line
+    b.para(text="k09 " + b.sentence(6), marker=None); b.truth["markers"].append("k09")      # one line, with a figure close under it
+    diagram(["yolp", "frim"], close=True); caption("FIGURE 1.6", "A figure close under a line of text", after=1); b.truth["figures"].append("FIGURE 1.6")      # the next paragraph follows with no blank line
+    b.para(marker="k07"); b.para(marker="k08")
+    b.truth["labels"] = labels; b.save(src)
+    a = pymupdf.open(src); out = pymupdf.open()
+    for pg in a:
+        pm = pg.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY)
+        out.new_page(width=pg.rect.width, height=pg.rect.height).insert_image(pg.rect, pixmap=pm)
+    out.save(path); return b.truth
+
 def broken_font_book(path):
     """A few pages where some letters come out of the PDF as characters with no meaning, as a broken font gives."""
     b = Book(4); b.offset = 0; b.title("Broken Letters"); n = 0
@@ -615,4 +659,4 @@ def deep_book(path):
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book), ("deep.pdf", deep_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book), ("deep.pdf", deep_book), ("figures.pdf", figures_book)): print(name, fn(os.path.join(out, name)))

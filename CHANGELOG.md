@@ -2,6 +2,23 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.12 (2026-12-01)
+
+- A figure drawn in thin lines on a scanned page is now one picture with its caption. Before, such a drawing had too little ink to be found, and the words read inside it (state names, labels on arrows) cut it into pieces. Most figures came out as small fragments with no caption, or not at all, and their labels ran into the text as stray words and false headings.
+- The figure is now found from its caption. When a caption label such as "FIGURE 1.4" stands on a line of its own, the figure is the ink straight above it, up to the nearest line of body text, with no blank gap inside taller than a line. Nothing drawn within four lines above the label: no figure. The lines set close under the label at the same margin are the rest of the caption.
+- Words read inside the figure stay in the picture and leave the text. Pieces of the same figure found the old way are dropped.
+- Scanned pages only. Text PDFs and captions that run on with the text ("Figure 3. A drawing of ...") go the old way.
+- The log names the pages.
+- 84 tests: 31 basic, 53 on made-up books. The new made-up book is a scan with figures of circles and arrows labelled inside, a line that starts "Figure 1.2 shows", a label with a box drawn far above it, a label under a short dash, a figure under a word set apart, a figure close under a line of text, and text after a caption with and without a blank line. Three of the four new tests fail with the rule off. Six guards taken out one at a time each fail a test. The one-line-label guard fails none: the body-text guard covers it.
+
+Measured before and after on six books, same machine, same night
+- The scanned textbook (new to the benchmark, no hand-checked copy): figures 91 to 145, with a caption 10 to 107. Captions with no picture: 89 pages to 7. Pictures under 300 by 200 pixels 32 to 16. 530 words read inside figures are in the pictures now, not the text. Parts 31 to 24: the 7 that went were labels inside figures taken for chapter titles. Second-level headings 665 to 596.
+- The other five books: every number and every check line the same. Page by page against 0.6.11, the four text books are identical. EPUBCheck 0 messages, Ace 0 violations in all six.
+
+Not done
+- 38 pictures in the textbook still have no caption. Most are figures the book draws with no numbered label, cut in pieces as before, and a few are lines of mathematics taken for pictures.
+- Code and algorithm blocks still come out as verse or paragraphs, and theorem labels as headings. Next.
+
 ## 0.6.11 (2026-11-29)
 
 - A paragraph is no longer cut in two where its last words stand on the next line, set far in. Entries and numbered passages whose later lines are set in were split after a full first line: the line set in opened a paragraph of its own.

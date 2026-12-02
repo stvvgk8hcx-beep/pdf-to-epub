@@ -301,6 +301,52 @@ def test_scanned_pages_get_their_pictures_and_captions():
     assert check_of(r, "pictures: figures 1 to 3") and "alternativeText" not in r["opf"]
     assert r["res"]["lines_lost"] == 0
 
+def figures_of(r):
+    b = " ".join(r["bodies"][f] for f, t in r["toc"]); return re.findall(r"<figure[^>]*>(.*?)</figure>", b, re.S), b
+
+def test_figures_a_drawing_in_thin_lines_on_a_scan_is_one_picture_with_its_caption():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    r = convert("figures"); figs, b = figures_of(r)
+    caps = [strip(re.search(r"<figcaption>(.*?)</figcaption>", f, re.S).group(1)) if "<figcaption>" in f else None for f in figs]
+    assert len(figs) == len(r["truth"]["figures"]), caps
+    assert all((c or "").upper().replace(" ", "").startswith(x.replace(" ", "")) for c, x in zip(caps, r["truth"]["figures"])), caps
+    assert all(len((c or "").split()) >= 4 for c in caps), caps       # the line under the label, which says what the figure is, is in the caption
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<figure.*?</figure>", " ", b, flags=re.S)))
+    assert "made-up states" not in plain and "close under" not in plain
+    for f in figs: assert "OEBPS/images/" + re.search(r'src="\.\./images/([^"]+)"', f).group(1) in r["names"]
+
+def test_figures_the_labels_inside_a_drawing_are_not_in_the_text():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    r = convert("figures"); figs, b = figures_of(r)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<figure.*?</figure>", " ", b, flags=re.S))).split()
+    assert not set(r["truth"]["labels"]) & set(text), set(r["truth"]["labels"]) & set(text)
+    assert r["res"].get("words_kept_inside_whole_figures", 0) >= 4
+    read = [re.sub(r"(.)\1+", r"\1", w[0] + w[1:].translate(str.maketrans("OolI", "0011"))) for w in text]      # the reading takes O for 0 and l for 1 at times, and once read one 0 twice
+    ms = [w for w in read if w in r["truth"]["markers"]]
+    assert ms == r["truth"]["markers"], (ms, r["truth"]["markers"])
+
+def test_figures_a_reference_in_the_text_and_a_caption_with_nothing_above_it_stay_text():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    r = convert("figures"); figs, b = figures_of(r)
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<figure.*?</figure>", " ", b, flags=re.S)))
+    assert "shows" in plain and r["truth"]["far_caption"].split()[1] in plain and r["truth"]["dash_caption"].split()[1] in plain
+
+def test_figures_a_word_set_apart_above_a_figure_and_a_line_close_above_it_stay_text():
+    from pdf2epub import ocr
+    if not ocr.have_tesseract(): return
+    import io
+    from PIL import Image
+    r = convert("figures"); figs, b = figures_of(r); z = zipfile.ZipFile(r["out"])
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<figure.*?</figure>", " ", b, flags=re.S)))
+    assert "Remarks" in plain
+    for f in figs[2:]:
+        src = re.search(r'src="\.\./images/([^"]+)"', f).group(1)
+        with Image.open(io.BytesIO(z.read("OEBPS/images/" + src))) as im: w, h = im.size
+        assert h / w < 0.55, (src, w, h)
+
 def test_scanned_pages_get_their_tables():
     from pdf2epub import ocr
     if not ocr.have_tesseract(): return

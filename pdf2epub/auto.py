@@ -811,20 +811,37 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
             for l in ls: H.append(r, line_runs(l))
             return r
         for i in sorted(pages):
-            lines, dim = pages[i]; gone = set()
+            lines, dim = pages[i]; gone = set(); whole = []
             if use_text: found = [] if (i == 0 and not lines) else layout.find_pictures(doc[i], lines, use)       # a first page with no text is the cover
             else:                                              # a scanned page: a picture is ink where the reading found no words
                 found = layout.find_pictures_scan(pngs[i], lines) if (lines and i in pngs) else []
+                whole = layout.figure_regions_scan(pngs[i], lines, body_h) if (lines and i in pngs) else []      # whole figures, found from their captions
+                if whole:
+                    within = lambda x, y: any(r["x0"] <= x <= r["x1"] and r["y0"] <= y <= r["y1"] for r in whole)
+                    found = [r for r in found if not within((r["x0"] + r["x1"]) / 2, (r["y0"] + r["y1"]) / 2)]      # pieces of the same figure
+                    for r in whole: r["cap"] = lines[r["cap"]]
+                    for l in lines:                            # the labels inside a figure are part of the picture, not text
+                        inner = [w for w in l["words"] if within(w["x"] + w["w"] / 2, w["y"] + w["h"] / 2)]
+                        if inner: report["words_kept_inside_whole_figures"] += len(inner); l["words"] = [w for w in l["words"] if w not in inner]
+                    report["whole_figures_found_from_captions"] += len(whole); report.setdefault("_whole_figure_pages", []).append(i)
                 if found:                                      # stray "words" read inside a picture are not text
                     inside = lambda w: w.get("c", 100) < 60 and any(r["x0"] <= w["x"] + w["w"] / 2 <= r["x1"] and r["y0"] <= w["y"] + w["h"] / 2 <= r["y1"] for r in found)      # only what was read without confidence: sure words stay in the text
                     for l in lines:
                         junk = [w for w in l["words"] if inside(w)]
                         if junk: report["words_dropped_inside_pictures"] += len(junk); l["words"] = [w for w in l["words"] if not inside(w)]
+                if found or whole:
                     lines = [l for l in lines if l["words"]]
                     for l in lines: l["x0"] = l["words"][0]["x"]; l["x1"] = l["words"][-1]["x"] + l["words"][-1]["w"]
                     pages[i] = (lines, dim)
-            if found:
-                caps, lone = layout.match_captions(lines, found, body_h)
+            if found or whole:
+                caps, lone = layout.match_captions(lines, found, body_h) if found else ({}, [])
+                for r in whole:                                # a whole figure has its caption already: the label it was found from, and the lines that go with it
+                    k = next((j for j, o in enumerate(lines) if o is r["cap"]), None)
+                    idx = layout.label_caption_lines(lines, k, body_h) if k is not None else []
+                    caps = {n: v for n, v in caps.items() if not set(v) & set(idx)}; lone = [j for j in lone if j not in idx]
+                    r["idx"] = idx
+                n0 = len(found); found = found + whole
+                for n_, r in enumerate(whole): caps[n0 + n_] = r["idx"]
                 for n_, r in enumerate(found):
                     try: data, pw, ph = layout.render(doc[i], r) if use_text else layout.crop(pngs[i], r)
                     except Exception: report["pictures_that_could_not_be_drawn"] += 1; continue
@@ -907,7 +924,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     front = structure.front_matter(pages, title_page)
     touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
     chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
-    entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", []); far_in_pages = sorted(set(report.pop("_far_in_pages", [])))
+    entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", []); far_in_pages = sorted(set(report.pop("_far_in_pages", []))); whole_fig_pages = sorted(set(report.pop("_whole_figure_pages", [])))
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
@@ -1044,6 +1061,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["characters_read_from_glyph_names"]: log(f"{now()} fonts: {report['characters_read_from_glyph_names']} Greek letters and breathings read from the font's own glyph names")
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
+    if whole_fig_pages: log(f"{now()} pictures: {report['whole_figures_found_from_captions']} whole figures found above a caption label on a line of its own, on scanned pages; {report['words_kept_inside_whole_figures']} words read inside them are left in the picture and not in the text. PDF pages {', '.join(str(q + 1) for q in whole_fig_pages)}")
     if far_in_pages: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_line_set_far_in']} lines kept in the paragraph above: the line above fills the measure and does not end a sentence, and this line is set much further in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in far_in_pages)}")
     if turnover_pages: log(f"{now()} verse: {report['verse_turnovers_joined_in_a_narrow_measure']} lines joined to the verse line above, in verse set narrower than the page: the line above fills its measure and does not end a sentence, and this line is set in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in turnover_pages)}")
     if entry_pages: log(f"{now()} paragraphs: {len(entry_pages)} pages read as entries with hanging indents from their shape (most entries fit one line): each line at the margin opens an entry. PDF pages {', '.join(str(q + 1) for q in entry_pages)}")
