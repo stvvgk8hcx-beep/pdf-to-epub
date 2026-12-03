@@ -468,6 +468,37 @@ def test_second_reading_can_cover_every_page_and_reports_each_one():
     got = [p["pdf_page"] for p in res["second_reading_pages"]]
     assert len(got) >= 6 and got == sorted(got) and all(0 < p["agree"] <= 1 for p in res["second_reading_pages"]), res["second_reading_pages"]
 
+def algo_divs(r):
+    out = []
+    for b in r["bodies"].values():
+        for d in re.findall(r'<div class="algorithm">(.*?)</div>', b, re.S):
+            out.append([(c, html.unescape(re.sub(r"<[^>]+>", "", x)).strip()) for c, x in re.findall(r'<p class="(al\d)">(.*?)</p>', d, re.S)])
+    return out
+
+def test_algo_a_procedure_in_numbered_steps_is_one_block_with_a_line_for_each_step_at_its_depth():
+    r = convert("algo"); divs = algo_divs(r); want = r["truth"]["procs"]
+    assert len(divs) == len(want), (len(divs), len(want))
+    for got, items in zip(divs, want):
+        assert len(got) == len(items), (got, items)
+        for (c, x), (d, s_) in zip(got, items):
+            tags = re.findall(r"[pqu]0\d", s_)
+            assert re.findall(r"[pqu]0\d", x) == tags, (x, s_)                   # a step's further line is in the step, the page break is not a break
+            assert c == f"al{d}", (c, d, x)
+    assert r["res"].get("procedures_in_steps", 0) == len(want), r["res"].get("procedures_in_steps")
+
+def test_algo_text_lists_and_verse_next_to_procedures_stay_text_lists_and_verse():
+    r = convert("algo"); body = " ".join(r["bodies"].values()); inside = " ".join(x for d in algo_divs(r) for c, x in d)
+    for m in ["m%02d" % q for q in range(1, 20)]: assert re.search(r"<p[^>]*>(?:<span[^>]*></span>)?" + m + r"\b", body), m
+    for m in ("n01", "n02", "n03", "n04"): assert re.search(r"<li>[^<]*" + m, body), m
+    assert '<div class="verse">' in body
+    for m in ("r01", "r02", "r03", "s01", "s02", "v09"): assert m not in inside, m       # an equation over numbered lines, a procedure with one step, a line set in after one
+
+def test_algo_last_lines_statements_under_a_label_and_mathematics_are_not_headings_but_real_headings_are():
+    r = convert("algo"); body = " ".join(r["bodies"].values())
+    heads = [html.unescape(re.sub(r"<[^>]+>", "", h)) for h in re.findall(r"<h[12][^>]*>(.*?)</h[12]>", body, re.S)]
+    for m in r["truth"]["false_heads"]: assert not any(m in h.lower() for h in heads), (m, heads)        # a heading can be given capitals
+    for h in r["truth"]["real_heads"]: assert h in heads, (h, heads)
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]; failed = 0
     for k, f in fns:

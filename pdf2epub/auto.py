@@ -252,6 +252,31 @@ def line_runs(l):
     if l.get("lineno"): runs.append([l["lineno"], frozenset({"ln"})])
     return runs
 
+ALGO_HEAD = re.compile(r"^[A-Za-z][\w',]{0,4}\s*=\s*[\"“”„«�]")     # M = "On input w:   (a machine or procedure described in steps)
+ALGO_STEP = re.compile(r"^\d{1,2}\.$")
+ALGO_END = re.compile(r"[\"”�]$")
+LABEL = re.compile(r"^(theorem|lemma|corollary|definition|example|proof|claim|proposition)\b", re.I)
+
+def algorithm_lines(lines, bh):
+    """Lines of a procedure set out in numbered steps, as in books on computing:  M = "On input w:  then steps "1.", "2." set in under it,
+    a step's further lines set in deeper, and maybe a procedure inside a step. The block starts at a line that names the procedure, an equals
+    sign and an opening quote, with a numbered step set in at least two body heights right under it, and two steps or more; it goes on while
+    lines stay set in from the first line, with no blank line. Returns {line number: "head", "item" or "turn"}."""
+    out = {}; k = 0
+    tx = lambda q: " ".join(w["t"] for w in lines[q]["words"])
+    step = lambda q: bool(lines[q]["words"]) and bool(ALGO_STEP.match(lines[q]["words"][0]["t"]))
+    while k + 1 < len(lines):
+        x = lines[k]["x0"]; close = lambda a, b: 0 < lines[b]["yb"] - lines[a]["yb"] < 3 * bh
+        if not (ALGO_HEAD.match(tx(k)) and step(k + 1) and lines[k + 1]["x0"] - x >= 2 * bh and close(k, k + 1)): k += 1; continue
+        j = k + 1; depth = 1 - bool(ALGO_END.search(tx(k + 1)))           # quotes still open: the procedure ends where its closing quote is
+        while depth > 0 and j + 1 < len(lines) and lines[j + 1]["x0"] - x >= 2 * bh and close(j, j + 1):
+            j += 1; depth += bool(ALGO_HEAD.match(tx(j))) - bool(ALGO_END.search(tx(j)))
+        if sum(1 for q in range(k + 1, j + 1) if step(q)) < 2: k += 1; continue
+        out[k] = "head"
+        for q in range(k + 1, j + 1): out[q] = "item" if (step(q) or ALGO_HEAD.match(tx(q))) else "turn"
+        k = j + 1
+    return out
+
 def heading_case(t):
     """Small-capital headings are stored as lower case in many PDFs. Give them ordinary capitals."""
     if re.sub(r"[^A-Za-z]", "", t).islower():
@@ -425,7 +450,9 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         Lm = statistics.median([l["x0"] for l in lines if abs(l["x0"] - Lm) < 0.4 * bh] or [Lm]); R = max(l["x1"] for l in lines)
         if i in extent and len(lines) < 6:                     # a table took most of the page: its margins are still the page's margins, or a heading above it is not seen as centred
             Lm = min(Lm, extent[i][0]); R = max(R, extent[i][1])
-        centre = (Lm + R) / 2
+        centre = (Lm + R) / 2; refusals = {}
+        pe = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
+        pitch_e = pe[len(pe) // 4] if pe else bh * 1.4
         def sc_line(q):                                         # a line all in small capitals, in type a little over the body's but under the size test below
             l = lines[q]; al = [w for w in l["words"] if re.search(r"[A-Za-z]", w["t"])]
             return bool(al) and all(w.get("sc") for w in al) and 1.1 * bh <= l["h"] < 1.18 * bh and len(l["words"]) <= 12 and sum(len(re.sub(r"[^A-Za-z]", "", w["t"])) for w in al) >= 3
@@ -449,13 +476,28 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             small_caps = all(w.get("sc") for w in l["words"] if re.search(r"[A-Za-z]", w["t"]))      # a line all in small capitals counts as a line in capitals
             caps = (letters.isupper() or small_caps) and len(letters) >= 3
             alone = (k + 1 >= len(lines) or lines[k + 1]["y"] - l["yb"] > 0.6 * bh)
-            if (big and (centred or caps or alone)) or (centred and caps and alone): return 1 if (k == 0 or all(ordinary(j, lines[j]) for j in range(k))) else 2
-            return 0
+            if not ((big and (centred or caps or alone)) or (centred and caps and alone)): return 0
+            why = refused(k, l, t, letters)
+            if why: refusals[k] = why; return 0
+            return 1 if (k == 0 or all(ordinary(j, lines[j]) for j in range(k))) else 2
+        def refused(k, l, t, letters):
+            """Why a line that has the look of a heading is not one: a line of mathematics, or one that is mostly not letters; the last line
+            of a paragraph, under a full line (by the book's measure, not only the page's) at the page's own line spacing and at its left edge (a scan can read a short last line as taller than the rest); the
+            statement under a label line ("THEOREM 1.25"); a page's first line, at the margin, in lower case and ending in a stop or comma, that carries on the paragraph from the page
+            before (a title stored in lower case for small capitals has no stop)."""
+            if re.search(r"[=<>{}|\\^]", t) or len(letters) < 0.6 * len(re.sub(r"\s", "", t)): return "mathematics"
+            if k > 0:
+                a = lines[k - 1]
+                if a["x1"] > R - 2 * bh and a["x1"] - Lm > 0.8 * full_width and 0 < l["yb"] - a["yb"] < 1.35 * pitch_e and abs(l["x0"] - a["x0"]) < 0.5 * bh: return "last_lines"
+                if LABEL.match(a["words"][0]["t"]) and len(a["words"]) <= 3: return "under_a_label"
+            elif cur is not None and cur.kind == "p" and t.lstrip()[:1].islower() and re.search(r"[.,;:)]$", t) and abs(l["x0"] - Lm) < 0.5 * bh and not l["words"][0].get("sc"): return "last_lines"
+            return None
         ind = [l["x0"] - Lm for l in lines]; vflag = [False] * len(lines)
         hang = sum(1 for x in ind if x < -0.5 * bh) >= 3            # notes and bibliographies: first line out, the rest in
         if hang: report["hanging_indent_pages"] += 1
         # a page of numbered entries (notes): each number that follows the last one opens an entry, and short entries are not verse
-        opens = [int(l["words"][0]["t"].rstrip(".")) if re.fullmatch(r"\d{1,3}\.?", l["words"][0]["t"]) and len(l["words"]) > 1 else None for l in lines]
+        algo = {} if in_contents else algorithm_lines(lines, bh)      # a procedure in numbered steps (below): its steps do not make a page of entries
+        opens = [int(l["words"][0]["t"].rstrip(".")) if re.fullmatch(r"\d{1,3}\.?", l["words"][0]["t"]) and len(l["words"]) > 1 and q not in algo else None for q, l in enumerate(lines)]
         nums = [x for x in opens if x is not None]
         entries = len(nums) >= 3 and sum(1 for a, b in zip(nums, nums[1:]) if b == a + 1) >= 0.6 * (len(nums) - 1)
         if entries: report["numbered_entry_pages"] += 1
@@ -506,6 +548,12 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
                 for m in range(k, j + 1): vflag[m] = True
             k = j + 1
         if shape: vflag = [v and not e for v, e in zip(vflag, ent)]      # short entries are not verse; lines in another type keep what was found
+        # a procedure set out in numbered steps is not verse, a list or headings. Its steps can go on at the top of the next page, set in
+        if cur is not None and cur.kind == "algo" and cur.open and not algo.get(0):
+            q = 0
+            while q < len(lines) and ind[q] >= 2 * bh and q not in algo:
+                algo[q] = "item" if (ALGO_STEP.match(lines[q]["words"][0]["t"]) or ALGO_HEAD.match(layout.text(lines[q]))) else "turn"; q += 1
+        for q in algo: vflag[q] = False
         turned = narrow_turnovers(lines, vflag, bh) if any(vflag) else set()
         pitches = sorted(lines[m + 1]["yb"] - lines[m]["yb"] for m in range(len(lines) - 1) if lines[m + 1]["yb"] > lines[m]["yb"])
         pitch0 = pitches[len(pitches) // 4] if pitches else bh * 1.4
@@ -513,6 +561,7 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         role = [None] * len(lines)
         if not (in_contents or mostly_small or notes_part or kind):
             role = find_lists(lines, bh, lambda q: bool(heading(q, lines[q])), carry if (cur is not None and cur.kind == "list") else None)
+        for q in algo: role[q] = None
         carry = None
         if leaving and not (heading(0, lines[0]) == 1 and not vflag[0] and not role[0]): new_chapter("Front matter")
         leaving = False
@@ -522,6 +571,16 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
         nest = [cur] if (cur is not None and cur.kind == "list") else []
         for k, l in enumerate(lines):
             emit(l["y"], k > 0, fresh=(k == 0 and fresh0))
+            if k in algo:
+                if cur_ch is None: new_chapter("Front matter")
+                if algo[k] == "head" or cur is None or cur.kind != "algo":
+                    cur = Block("algo"); cur.x = l["x0"] if algo[k] == "head" else Lm; cur.page = i; cur_ch["blocks"].append(cur); report["procedures_in_steps"] += 1
+                    report.setdefault("_algo_pages", []).append(i)
+                runs = ([list(pbrun)] if not placed else []) + line_runs(l); placed = True
+                if algo[k] == "turn" and cur.lines: H.append(cur.lines[-1][1], runs)
+                else: cur.lines.append([(l["x0"] - (cur.x if cur.page == i else Lm)) / bh, runs])    # how far in, in body heights, from the procedure's first line
+                cur.open = not ALGO_END.search(layout.text(l)); report["procedure_lines"] += 1
+                continue
             if role[k]:
                 if cur_ch is None: new_chapter("Front matter")
                 depth = role[k][4] if role[k][0] == "s" else role[k][2]
@@ -613,6 +672,8 @@ def build_blocks(pages, labels, H, report, extras=None, front=None, extent=None)
             H.append(cur.runs, line_runs(l))
         if not placed and cur_ch is not None:
             b = Block("p", "cont"); b.runs.append(list(pbrun)); cur_ch["blocks"].append(b)
+        for why in refusals.values():
+            report["headings_refused_" + why] += 1; report.setdefault("_refused_pages", []).append(i)
         emit(9e9, True, True)
         if foot:
             fb = None
@@ -665,6 +726,8 @@ a.nr { text-decoration: underline; }
 div.verse { margin: 0.8em 0 0.8em 1.6em; }
 p.vl { text-indent: -1.4em; margin-left: 1.4em; }
 div.verse + div.verse { margin-top: 1em; }
+div.algorithm { margin: 0.8em 0; } div.algorithm p { text-indent: -1.4em; margin-left: 1.4em; }
+div.algorithm p.al1 { margin-left: 3.2em; } div.algorithm p.al2 { margin-left: 5em; } div.algorithm p.al3 { margin-left: 6.8em; } div.algorithm p.al4 { margin-left: 8.6em; }
 sup { font-size: 0.7em; line-height: 0; }
 span.ln { float: right; font-size: 0.75em; opacity: 0.75; text-indent: 0; padding-left: 1em; }
 section.pagenotes { font-size: 0.9em; margin-top: 2em; border-top: 1px solid; }
@@ -925,6 +988,7 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     touched = {i for i, _ in lifted}                          # only pages that lost lines to a table or a caption need their old margins
     chapters, bh = build_blocks(pages, labels, H, report, extras, front, {i: e for i, e in extent.items() if i in touched})
     entry_pages = report.pop("_entry_pages", []); turnover_pages = report.pop("_turnover_pages", []); far_in_pages = sorted(set(report.pop("_far_in_pages", []))); whole_fig_pages = sorted(set(report.pop("_whole_figure_pages", [])))
+    algo_pages = sorted(set(report.pop("_algo_pages", []))); refused_pages = sorted(set(report.pop("_refused_pages", [])))
     checks += structure.link_notes(chapters, report) + structure.check_contents(chapters)
     if use_text and verify:
         c2 = second_reading(doc, raw_words, work, sample=verify_pages, log=log, detail=reread, differ=differ)
@@ -955,6 +1019,16 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
                     if len(ln) == 1 and "pb" in ln[0][1]: carry = runs_html(ln, ctx); continue
                     o.append(f'<p class="vl">{carry}{runs_html(ln, ctx)}</p>'); carry = ""
                 if carry: o.append(f'<p class="vl">{carry}</p>')
+                o.append("</div>")
+            elif b.kind == "algo":
+                # a procedure in steps: one line for each step, set in by its depth (the distinct indents of the block, in order)
+                deep = []
+                for x, _ in b.lines:
+                    if not any(abs(x - d) < 1 for d in deep): deep.append(x)
+                deep.sort(); o.append('<div class="algorithm">')
+                for x, runs in b.lines:
+                    lv = min(min(range(len(deep)), key=lambda q: abs(deep[q] - x)), 4)
+                    o.append(f'<p class="al{lv}">{runs_html(runs, ctx)}</p>')
                 o.append("</div>")
             elif b.kind == "list":
                 def list_html(lb):
@@ -1062,6 +1136,8 @@ def convert(pdf, out, work, title=None, author=None, lang="eng", corrections=Non
     if report["paragraphs_kept_whole_at_a_broken_word"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_broken_word']} lines kept in the paragraph above, because that line stops inside a word at the right margin")
     if report["paragraphs_kept_whole_at_the_outer_margin"]: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_the_outer_margin']} lines kept in the paragraph above, on pages with hanging indents, because both lines stand at the outer margin and the first runs on to the right margin")
     if whole_fig_pages: log(f"{now()} pictures: {report['whole_figures_found_from_captions']} whole figures found above a caption label on a line of its own, on scanned pages; {report['words_kept_inside_whole_figures']} words read inside them are left in the picture and not in the text. PDF pages {', '.join(str(q + 1) for q in whole_fig_pages)}")
+    if algo_pages: log(f"{now()} procedures: {report['procedures_in_steps']} procedures set out in numbered steps ({report['procedure_lines']} lines) kept as steps, not verse or lists: a line that names it with an equals sign and an opening quote, then two steps or more set in under it. PDF pages {', '.join(str(q + 1) for q in algo_pages)}")
+    if refused_pages: log(f"{now()} headings: lines that look like headings kept as text: {report['headings_refused_mathematics']} lines of mathematics or mostly not letters, {report['headings_refused_last_lines']} last lines of a paragraph, {report['headings_refused_under_a_label']} statements under a label such as THEOREM. PDF pages {', '.join(str(q + 1) for q in refused_pages[:40])}" + (" and more" if len(refused_pages) > 40 else ""))
     if far_in_pages: log(f"{now()} paragraphs: {report['paragraphs_kept_whole_at_a_line_set_far_in']} lines kept in the paragraph above: the line above fills the measure and does not end a sentence, and this line is set much further in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in far_in_pages)}")
     if turnover_pages: log(f"{now()} verse: {report['verse_turnovers_joined_in_a_narrow_measure']} lines joined to the verse line above, in verse set narrower than the page: the line above fills its measure and does not end a sentence, and this line is set in and starts in lower case. PDF pages {', '.join(str(q + 1) for q in turnover_pages)}")
     if entry_pages: log(f"{now()} paragraphs: {len(entry_pages)} pages read as entries with hanging indents from their shape (most entries fit one line): each line at the margin opens an entry. PDF pages {', '.join(str(q + 1) for q in entry_pages)}")

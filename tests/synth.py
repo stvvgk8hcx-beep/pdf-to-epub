@@ -656,7 +656,64 @@ def deep_book(path):
     fits(); b.truth["deep_joined"] = joined; b.truth["deep_apart"] = apart
     return b.save(path)
 
+def algo_book(path):
+    """A book on computing. Procedures set out in numbered steps under a line that names them (M = "On input w:"), a step's further line set in
+    deeper, one procedure inside another, and one that goes on to the next page; then text, a numbered list and verse that must stay what they
+    are, and an equation over numbered lines and a named procedure with one step, which are not procedures. Then lines that look like headings
+    but are not (the last line of a paragraph read as taller, a statement under THEOREM, a line of mathematics) and two real headings."""
+    b = Book(13); b.offset = 0; t = b.truth; t["procs"] = []
+    def line(x, s_, size=BODY): b.text(x, b.y, s_, size); b.y += LEAD
+    def proc(steps, x=LEFT):
+        """steps: (depth, text) with depth 0 the naming line; a text that is a list is a step and its further line"""
+        items = []
+        for d, s_ in steps:
+            if isinstance(s_, tuple):
+                b.justified(s_[0].split(), x + 40 * d, RIGHT, b.y); b.y += LEAD; line(x + 40 * d + 16, s_[1]); items.append((d, s_[0] + " " + s_[1]))
+            else: line(x + (40 * d if d < 2 else 40 + 16 * d), s_); items.append((d, s_))
+        t["procs"].append(items)
+    b.title("Procedures"); b.para(marker="m01")
+    proc([(0, 'M = "On input p01:'), (1, "1. Scan the p02 river once."),
+          (1, ("2. If the p03 garden holds a window then copy the letter to the paper and", "go back to the p04 winter.")),
+          (1, '3. Otherwise p05, reject."')])
+    b.para(marker="m02"); b.numbered(4, tag="n"); b.verse(1, 4); b.para(marker="m03")
+    b.title("Nested"); b.para(marker="m04")
+    proc([(0, 'S = "On input q01:'), (1, "1. Build the q02 machine T:"), (2, 'T = "On any input q03:'), (3, "1. Run the q04 bridge."), (3, '2. Stop at q05."'),
+          (1, "2. Run q06 on T."), (1, '3. If q07 halts, accept."')])
+    b.para(marker="m05")
+    line(LEFT, "x = y + 1 for every r01 garden:"); line(LEFT + 40, "1. Take the r02 river."); line(LEFT + 40, "2. Take the r03 bridge.")
+    b.y += LEAD; line(LEFT, 'N = "On input s01:'); line(LEFT + 40, '1. Accept s02."')
+    b.para(marker="m06")
+    b.title("Long"); b.para(marker="m07")
+    b.para(); b.y = b.foot_y - 2.5 * LEAD
+    proc([(0, 'L = "On input u01:'), (1, "1. Read the u02 paper."), (1, "2. Mark the u03 corner.")])
+    b.new_page(); proc([(1, "3. Fold the u04 letter."), (1, '4. Then u05, accept."')])
+    tail = t["procs"].pop(); t["procs"][-1] += tail                       # the procedure that goes on over the page is one
+    b.para(marker="m08")
+    b.title("Ends"); b.para(marker="m14")
+    proc([(0, 'P = "On input v01:'), (1, "1. Find the v02 key."), (1, '2. Then v03, accept."')])
+    line(LEFT + 30, "A line set in v09 under it.")                            # set in further than a step, after the closing quote: not a step
+    b.para(marker="m15")
+    proc([(0, 'Q = "On input w01:'), (1, "1. Find the w02 key."), (1, "2. Then w03, accept.")])     # the closing quote was not read
+    b.para(marker="m16"); b.y = b.foot_y - LEAD
+    b.justified(b.paragraph(2).split()[:12], LEFT, RIGHT, b.y); b.new_page(); line(LEFT, "walnut h04 river.", 13); b.y += LEAD     # a last line at the top of a page
+    b.para(marker="m17"); b.y = b.foot_y - LEAD; b.text(LEFT, b.y, "Lemon river.", BODY)
+    b.new_page(); line(LEFT, "quiet gardens", 13); b.y += LEAD                  # a title at the top of a page, stored in lower case
+    b.para(marker="m18")
+    b.new_page(); b.y = 200; line(LEFT, "the", 13); line(LEFT, "lantern of", 13); line(LEFT, "silver halls", 13)      # a half-title: short lines only
+    b.new_page(); b.para(marker="m19")
+    b.title("Lines Like Headings"); b.para(marker="m09")
+    ws = b.paragraph(3).split(); b.justified(ws[:12], LEFT, RIGHT, b.y); b.y += LEAD; line(LEFT, "Garden h01 harbour.", 13)     # the last line, read as taller
+    b.y += LEAD; line(LEFT, "THEOREM 1.2"); line(LEFT, "Every h02 garden is quiet.", 13); b.y += LEAD
+    b.para(marker="m10"); b.y += LEAD
+    mid = (LEFT + RIGHT) / 2; s_ = "{ h03 | x = y }"; b.text(mid - b.width(s_, 13) / 2, b.y, s_, 13); b.y += 2 * LEAD
+    b.para(marker="m11"); b.y += 1.5 * LEAD
+    s_ = "Quiet Harbours"; b.text(mid - b.width(s_, 13) / 2, b.y, s_, 13); b.y += 2 * LEAD
+    b.para(marker="m12"); b.y += 1.5 * LEAD; line(LEFT, "Formal Gardens", 13); b.y += LEAD
+    b.para(marker="m13")
+    t["false_heads"] = ["h01", "h02", "h03", "h04"]; t["real_heads"] = ["Quiet Harbours", "Formal Gardens", "Quiet Gardens", "Silver Halls"]
+    return b.save(path)
+
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(out, exist_ok=True)
-    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book), ("deep.pdf", deep_book), ("figures.pdf", figures_book)): print(name, fn(os.path.join(out, name)))
+    for name, fn in (("simple.pdf", simple_book), ("notes.pdf", notes_book), ("features.pdf", features_book), ("tables.pdf", tables_book), ("scanned.pdf", scanned_book), ("broken_font.pdf", broken_font_book), ("glyph_names.pdf", glyph_names_book), ("margin.pdf", margin_book), ("index.pdf", index_book), ("turnover.pdf", turnover_book), ("deep.pdf", deep_book), ("figures.pdf", figures_book), ("algo.pdf", algo_book)): print(name, fn(os.path.join(out, name)))

@@ -2,6 +2,28 @@
 
 Dates are when the work was done. Numbers are measured, not estimated.
 
+## 0.6.13 (2026-12-03)
+
+- A procedure set out in numbered steps is kept as steps, not verse or a list. It starts at a line that names it with an equals sign and an opening quote (M = "On input w:), with two steps or more set in under it. It ends at its closing quote or where the lines come back to the margin. Each step is one line, set in by its depth; a step's further lines join it; a procedure inside a step is set in deeper; one that goes on over a page stays one.
+- Lines that look like headings but are not stay text:
+  - a line of mathematics, or one that is mostly not letters
+  - the last line of a paragraph, under a full line at the page's own spacing and at its left edge (a scan can read a short last line as taller)
+  - the statement under a label such as THEOREM 1.25
+  - a page's first line in lower case, ending in a stop or comma, that carries on the paragraph before. A title stored in lower case has no stop, so it stays a title.
+- The log names the pages and counts each kind.
+- 87 tests: 31 basic, 56 on made-up books. The new made-up book has procedures (one inside another, one over a page, one with a further line, one whose closing quote was lost), an equation over numbered lines, a procedure with one step, a numbered list and verse beside them, and lines that look like headings next to real ones. Taking each of eleven guards out fails a test, except one (a last line must start at the left edge of the line above). The tests do not fail with that guard out.
+
+Measured on six books, same machine, against 0.6.12
+- The scanned textbook: 67 procedures (382 lines) kept as steps. Second-level headings 594 to 192. Parts 24 to 23, all 4 that went were false, 1 new one is false too. Numbered lists 80 to 43, because algorithm steps are no longer lists.
+- Verse in the textbook went up, 1,573 lines to 1,853. Most are lines of mathematics that were headings before and now stand on a line of their own. That is better than a heading but still not right.
+- Hesiod: 18 false headings gone (none is in the hand-checked copy). Words 99.59 to 99.60, 92.91 to 92.92. Paragraph breaks: same 419 to 424, false 93 to 81, missed 14 to 15.
+- Sumer, Enheduana, Gilgamesh, First Philosophers: every number the same. Page by page against 0.6.12, the four text books are identical. EPUBCheck 0 messages, Ace 0 violations in all six.
+
+Not done
+- Algorithms with no "name = quote" line (a heading word, or steps in running text) are still verse or lists.
+- Lines of mathematics have no markup of their own.
+- THEOREM labels stay at the start of their paragraph in plain capitals, not bold.
+
 ## 0.6.12 (2026-12-01)
 
 - A figure drawn in thin lines on a scanned page is now one picture with its caption. Before, such a drawing had too little ink to be found, and the words read inside it (state names, labels on arrows) cut it into pieces. Most figures came out as small fragments with no caption, or not at all, and their labels ran into the text as stray words and false headings.
